@@ -172,20 +172,35 @@ function isCurrent(row, day, todayKey) {
 async function fetchDay(json, agent, day) {
   let mine = new Set((await membersOf(json, agent)).map((m) => m.userCode));
   const totals = { filterByLevel: 'member', filterByReportType: 'TOTAL', startDate: day, endDate: day, filterByUsername: agent.username };
-  const [report, m1, m3, protests] = await Promise.all([
+  const [report, m1, m3] = await Promise.all([
     json('report/daily-report/all', { filterByReportType: 'ONE', filterByDate: day, filterByLevel: 'agent', filterByUserCode: agent.userCode }),
     json('report/total-report/all', totals),
     json('send/total-report/all', totals),
-    fetchProtests(json, day),
   ]);
   const daily = dailyCells((report?.data?.items ?? []).map((it) => [it.lotteryType ?? it.upperLineSale?.lotteryType, it.upperLineSale?.summary]));
+  const protests = await fetchProtests(json, day, soldTypes(daily));
   // A member with bets who isn't in the saved list (a new one): refresh the list, then filter exactly.
   const looksOurs = (r) => r.username?.startsWith(agent.username) && r.userCode !== agent.userCode;
   if ([...settlements(m1), ...settlements(m3)].some((r) => !mine.has(r.userCode) && looksOurs(r) && totalBet(r) > 0)) {
     mine = new Set((await membersOf(json, agent, { refresh: true })).map((m) => m.userCode));
   }
-  return { daily, m1: memberRows(m1, mine), m3: memberRows(m3, mine), p: protestRows(protests, mine) };
+  return { daily, m1: memberRows(m1, mine), m3: memberRows(m3, mine), ...protestField(protests, mine) };
 }
+
+/** The lotteries with sales in a day's cells (a protested ticket is still a sale, so only these can have one). */
+const soldTypes = (daily) => [...new Set(Object.keys(daily).map((cell) => ROWS[cell.slice(1)]).filter(Boolean))];
+
+/**
+ * A saved day's `p` from fetchProtests' result: the list; or, when it failed,
+ * no `p` (fetched again later) — with `pTry` when the API refused it, so a
+ * login without that report is asked again only after PROTEST_RETRY_S.
+ */
+const protestField = (protests, mine) => (Array.isArray(protests) ? { p: protestRows(protests, mine) } : protests === null ? { pTry: now() } : {});
+const PROTEST_RETRY_S = 6 * 3600;
+/** ticket-report calls one collectDays may spend on days saved without their protests (a Worker run has 50 requests on the free plan). */
+const PROTEST_CALLS = 30;
+/** Does a saved day still need its protests (saved before them, or their fetch failed)? */
+const needsProtests = (data) => !Array.isArray(data.p) && !(data.pTry && now() - data.pTry < PROTEST_RETRY_S);
 
 /** The template's lottery code (Tbl_02's Lottery Type) for an API lotteryType: LEAP → MHSB, VN1 → MC, … */
 const LT_CODE = { LEAP: 'MHSB', VN1: 'MC', VN2: 'MT', TN: 'TC', KH: 'KH', SC: 'SC', TH: 'TH', KP: 'KP' };
@@ -198,15 +213,17 @@ function clock(v) {
 }
 
 /**
- * The day's protested tickets (តវ៉ា) of everyone the login can see, from
- * ticket-report with isProtest (one lottery per call, paged): [{ userCode,
- * username, lt, ticket, time, c2, c3, status }] (c2: 1D + 2D stake, c3: 3D +
- * 4D + 5D, in ៛; status PENDING / APPROVED). Null if the API refuses it, so a
- * login without that report still gets its days.
+ * The day's protested tickets (តវ៉ា) of everyone the login can see in the
+ * lotteries `types`, from ticket-report with isProtest (one lottery per call,
+ * paged): [{ userCode, username, lt, ticket, time, c2, c3, status }] (c2: 1D +
+ * 2D stake, c3: 3D + 4D + 5D, in ៛; status PENDING / APPROVED). On failure:
+ * null if the API refused it (a login without that report still gets its
+ * days), undefined if the Worker ran out of requests or the network failed
+ * (try again on the next run).
  */
-async function fetchProtests(json, day) {
+async function fetchProtests(json, day, types) {
   try {
-    const lists = await Promise.all(Object.keys(LT_CODE).map(async (type) => {
+    const lists = await Promise.all(types.filter((t) => LT_CODE[t]).map(async (type) => {
       const out = [];
       const seen = new Set();
       for (let page = 1; page <= 20; page++) {
@@ -234,8 +251,9 @@ async function fetchProtests(json, day) {
     if (all.length) console.log(`តវ៉ា ${day}: ${all.length} ticket(s) ${JSON.stringify(Object.fromEntries([...new Set(all.map((t) => t.status))].map((s) => [s, all.filter((t) => t.status === s).length])))}`);
     return all;
   } catch (e) {
-    console.warn(`តវ៉ា ${day}: ticket-report failed —`, e?.message ?? e);
-    return null;
+    const msg = String(e?.message ?? e);
+    console.warn(`តវ៉ា ${day}: ticket-report failed —`, msg);
+    return /: HTTP 4\d\d/.test(msg) ? null : undefined;
   }
 }
 
@@ -284,12 +302,14 @@ export async function collectLoginDay(login, day, { agentReport = null } = {}) {
       agentReport ?? json('report/daily-report/all', { filterByReportType: 'ONE', filterByDate: day, filterByLevel: 'agent' }),
       json('report/total-report/all', totals),
       json('send/total-report/all', totals),
-      fetchProtests(json, day),
     ]);
   } catch (e) {
     return { agents: list.length, error: e.message };
   }
-  const [report, m1, m3, protests] = replies;
+  const [report, m1, m3] = replies;
+  // Protests in the lotteries anyone under the login sold that day.
+  const sold = (report?.data?.items ?? []).filter((it) => (it.upperLineSale?.items ?? []).some((r) => num(r.betAmountKhr) || num(r.betAmount2DKhr) || num(r.betAmount3DKhr) || num(r.betAmount4DKhr)));
+  const protests = await fetchProtests(json, day, sold.map((it) => it.lotteryType ?? it.upperLineSale?.lotteryType));
   const known = () => new Set(list.flatMap((a) => parseList(a.members).map((m) => m.userCode)));
   if ([...settlements(m1), ...settlements(m3)].some((r) => !known().has(r.userCode) && totalBet(r) > 0)) list = await syncAgents(login);
   for (const agent of list) {
@@ -300,7 +320,7 @@ export async function collectLoginDay(login, day, { agentReport = null } = {}) {
       const rows = (u?.items ?? []).filter((r) => r.username === agent.username);
       return [it.lotteryType ?? u?.lotteryType, rows.length ? Object.fromEntries(Object.values(DAILY_FIELDS).map((f) => [f, rows.reduce((n, r) => n + num(r[f]), 0)])) : null];
     }));
-    const row = { data: JSON.stringify({ daily, m1: memberRows(m1, mine), m3: memberRows(m3, mine), p: protestRows(protests, mine) }), fetchedAt: now() };
+    const row = { data: JSON.stringify({ daily, m1: memberRows(m1, mine), m3: memberRows(m3, mine), ...protestField(protests, mine) }), fetchedAt: now() };
     await db.insert(agentDailyTotals).values({ agentCode: agent.userCode, day, ...row })
       .onConflictDoUpdate({ target: [agentDailyTotals.agentCode, agentDailyTotals.day], set: row }).run();
   }
@@ -338,12 +358,12 @@ export async function collectDays(login, agent, wanted, { budgetMs = 12000, refr
     .all() : [];
   const saved = new Map();
   const stale = new Set(days);
+  const noProtests = new Set(); // current otherwise, but without their តវ៉ា yet
   for (const r of rows) {
     if (!days.includes(r.day)) continue;
     const data = JSON.parse(r.data);
     saved.set(r.day, data); // a stale row still counts if it can't be fetched now
-    // Saved before តវ៉ា was fetched (no `p`): fetched once more.
-    if (!('p' in data)) continue;
+    if (needsProtests(data)) noProtests.add(r.day);
     // savedFirst (the Mini App): any saved day is used as it is; the cron keeps
     // them current (the lottery schedule, and yesterday until it's final).
     if ((savedFirst || isCurrent(r, r.day, todayKey)) && !(refresh && r.day === todayKey)) stale.delete(r.day);
@@ -364,8 +384,27 @@ export async function collectDays(login, agent, wanted, { budgetMs = 12000, refr
       .onConflictDoUpdate({ target: [agentDailyTotals.agentCode, agentDailyTotals.day], set: row }).run();
     saved.set(day, data);
     stale.delete(day);
+    noProtests.delete(day);
   }
-  const missing = days.filter((d) => !saved.has(d)).length;
+  // Days saved without their protests: only those fetched (a few calls a day),
+  // while the run has requests and time left; the rest count as missing, so
+  // the user taps again.
+  let calls = 0;
+  const counted = async (path, params) => { calls++; return json(path, params); };
+  for (const day of [...noProtests].filter((d) => !stale.has(d))) {
+    const data = saved.get(day);
+    const types = soldTypes(data.daily ?? {});
+    if (calls + types.length > PROTEST_CALLS || Date.now() - started > budgetMs) break;
+    const mine = new Set((await membersOf(json, agent)).map((m) => m.userCode));
+    const fresh = { ...data, ...protestField(await fetchProtests(counted, day, types), mine) };
+    if (needsProtests(fresh) && !fresh.pTry) break; // out of requests: next time
+    if (Array.isArray(fresh.p)) delete fresh.pTry;
+    await db.update(agentDailyTotals).set({ data: JSON.stringify(fresh) })
+      .where(and(eq(agentDailyTotals.agentCode, agent.userCode), eq(agentDailyTotals.day, day))).run();
+    saved.set(day, fresh);
+    noProtests.delete(day);
+  }
+  const missing = days.filter((d) => !saved.has(d) || noProtests.has(d)).length;
   return { days: saved, missing, total: days.length, members: await membersOf(json, agent), error };
 }
 
