@@ -6,8 +6,9 @@
 //     total = 2D+3D+4D, % = win/lose ÷ total;
 //   - សាងលេខ = −Σ the day's សាង member win/lose (Tbl_03), ទូទាត់ the same;
 //   - Total (Daily) = win/lose + តវ៉ា + ទូទាត់; the month: the same from day 1;
-//   - តវ៉ា (Tbl_02) and the Expence amounts are typed into the Excel by
-//     hand, so they're 0 here (as in the workbook the bot builds).
+//   - តវ៉ា (Tbl_02): each approved protested ticket's −(2D + 3D) (a protest is
+//     only allowed before the result: no reward), from the day's saved `p`;
+//   - the Expence amounts are typed into the Excel by hand, so 0 here.
 // sheetHtml() / memberHtml() are the pages Cloudflare's browser screenshots (sdk renderImages).
 
 import { FONT_CSS } from './sheetfonts.js';
@@ -34,6 +35,13 @@ function table(dailies, { blank }) {
   return { rows, total: { c2: sum('c2'), c3: sum('c3'), c4: sum('c4'), total: sum('total'), wl: sum('wl') } };
 }
 
+/** A protested ticket that counts as តវ៉ា: approved by an admin. */
+export const counted = (t) => t?.status === 'APPROVED';
+/** Σ តវ៉ា (each counted ticket −(2D + 3D)) for these days, of one member if `username`. */
+const complaintOf = (list, username) => -list.reduce((n, d) => n + (d?.p ?? [])
+  .filter((t) => counted(t) && (!username || t.username === username))
+  .reduce((m, t) => m + num(t.c2) + num(t.c3), 0), 0);
+
 /** −Σ the សាង members' win/lose for these days (the sheet's សាងលេខ). */
 const sangOf = (list) => -list.reduce((n, d) => n + (d?.m3 ?? []).reduce((m, r) => m + num(r.winLoseAmountKhr), 0), 0);
 
@@ -53,15 +61,17 @@ export function sheetValues(agent, day, days, { share = 0.4 } = {}) {
   // The faint figures left of the month's totals: the same, up to the day before.
   const prevKey = day.endsWith('-01') ? null : `${month}-${String(Number(day.slice(8)) - 1).padStart(2, '0')}`;
   const prevDays = prevKey ? upTo(prevKey) : [];
-  const prev = prevKey ? { complaint: 0, sang: sangOf(prevDays), total: table(prevDays.map((d) => d?.daily), { blank: false }).total.wl + sangOf(prevDays) } : null;
+  const prev = prevKey ? { complaint: complaintOf(prevDays), sang: sangOf(prevDays), total: table(prevDays.map((d) => d?.daily), { blank: false }).total.wl + complaintOf(prevDays) + sangOf(prevDays) } : null;
+  const complaintDay = complaintOf([today]);
+  const complaintMonth = complaintOf(monthDays);
   return {
     username: agent.username,
     nickname: agent.nickname || '',
     day,
     monthStart: `${month}-01`,
     share,
-    daily: { ...daily, complaint: 0, sang: sangDay, pay: sangDay, result: daily.total.wl + sangDay },
-    monthly: { ...monthly, complaint: 0, sang: sangMonth, pay: sangMonth, result: monthly.total.wl + sangMonth, expense: 0, loan: 0, deposit: 0, inHand: monthly.total.wl + sangMonth },
+    daily: { ...daily, complaint: complaintDay, sang: sangDay, pay: sangDay, result: daily.total.wl + complaintDay + sangDay },
+    monthly: { ...monthly, complaint: complaintMonth, sang: sangMonth, pay: sangMonth, result: monthly.total.wl + complaintMonth + sangMonth, expense: 0, loan: 0, deposit: 0, inHand: monthly.total.wl + complaintMonth + sangMonth },
     prev,
   };
 }
@@ -194,7 +204,7 @@ export function imageDayPicker(agent, month, { first, today }) {
 // The M_report sheet (របាយការណ៍ប្រចាំថ្ងៃបុគ្គលិកលក់): one row per member of the
 // agent (its staff list, sorted by username, up to 16), with Run (2D+3D+4D) and
 // Win/Lose for the day before and the day (Tbl_01, the members' report rows),
-// then the month up to the day: TotalRun, Win/Lose, ត (តវ៉ា, typed by hand: 0),
+// then the month up to the day: TotalRun, Win/Lose, ត (their approved តវ៉ា),
 // សាង (40%) = −Σ their សាង win/lose (Tbl_03), សរុប = the three, 10% of សរុប.
 // Tele/FB and Page Name are typed by hand too: shown as "-".
 
@@ -220,7 +230,8 @@ export function memberValues(agent, day, days, members) {
     const totalRun = sumFor(mem.username, monthDays, 'm1', run);
     const wl = sumFor(mem.username, monthDays, 'm1', (r) => num(r.winLoseAmountKhr));
     const sang = -sumFor(mem.username, monthDays, 'm3', (r) => num(r.winLoseAmountKhr));
-    const total = wl + 0 + sang;
+    const complaint = complaintOf(monthDays, mem.username);
+    const total = wl + complaint + sang;
     return {
       no: i + 1,
       name: mem.nickname || '',
@@ -231,7 +242,7 @@ export function memberValues(agent, day, days, members) {
       dayWl: sumFor(mem.username, on(day), 'm1', (r) => num(r.winLoseAmountKhr)),
       totalRun,
       wl,
-      complaint: 0,
+      complaint,
       sang,
       total,
       tenth: total * 0.1,

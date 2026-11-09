@@ -6,6 +6,10 @@
 //     total-report per lottery, in one call);
 //   - Member Tbl_01 (B:G), one row per member with bets: date, username, 2D,
 //     3D, 4D, win/lose (report/total-report/all);
+//   - Member Tbl_02 (M:V), តវ៉ា: one row per protested ticket (ticket-report
+//     with isProtest, one call per lottery): date, lottery, username, ticket,
+//     time, 2D, 3D; a protest is only allowed before the result, so the
+//     rewards stay empty and the template's តវ៉ា = −(2D + 3D);
 //   - Member Tbl_03 (X:AE), សាងលេខ: date, username, 2D, 3D, reward 2D/3D,
 //     win/lose (send/total-report/all);
 //   - MainPage B1 month, D15/E15 agent username/nick, M_report the members.
@@ -21,7 +25,7 @@ import { groupsOfLogin } from './daily.js';
 import { listLogins, openSession } from './logins.js';
 import { copyExcelForGroup } from './gdrive.js';
 import { getSetting, setSetting } from './store.js';
-import { memberHtml, memberValues, sheetHtml, sheetValues } from './sheetimage.js';
+import { counted, memberHtml, memberValues, sheetHtml, sheetValues } from './sheetimage.js';
 import { Book, getNum, hasValue, put, putFormulaIfEmpty, serial } from './xlsx.js';
 
 /** Day-tab row → lotteryType in the API (MHSB = LEAP, MC = VN1, MT = VN2, TC = TN). */
@@ -29,6 +33,8 @@ const ROWS = { 4: 'LEAP', 5: 'VN1', 6: 'VN2', 7: 'TN', 8: 'KH', 9: 'SC', 10: 'TH
 const ROW_OF = Object.fromEntries(Object.entries(ROWS).map(([row, type]) => [type, Number(row)]));
 const DAILY_FIELDS = { C: 'betAmount2DKhr', D: 'betAmount3DKhr', E: 'betAmount4DKhr', G: 'winLoseAmountKhr' };
 const T1 = { first: 4, last: 500, cols: { B: null, C: null, D: 'betAmount2DKhr', E: 'betAmount3DKhr', F: 'betAmount4DKhr', G: 'winLoseAmountKhr' } };
+// Tbl_02's own fields (lt: the template's lottery code, e.g. MC); M date and O username as in T1.
+const T2 = { first: 4, last: 165, cols: { M: null, N: 'lt', O: null, P: 'ticket', Q: 'time', R: 'c2', S: 'c3' } };
 const T3 = { first: 4, last: 129, cols: { X: null, Y: null, AA: 'betAmount2DKhr', AB: 'betAmount3DKhr', AC: 'rewardAmount2DKhr', AD: 'rewardAmount3DKhr', AE: 'winLoseAmountKhr' } };
 // Member fields kept per day: the Excel's (T1/T3) plus the totals the 💰 សរុប view shows.
 const TOTAL_FIELDS = ['commissionKhr', 'rewardAmountKhr', 'winLoseAmountUsd'];
@@ -166,10 +172,11 @@ function isCurrent(row, day, todayKey) {
 async function fetchDay(json, agent, day) {
   let mine = new Set((await membersOf(json, agent)).map((m) => m.userCode));
   const totals = { filterByLevel: 'member', filterByReportType: 'TOTAL', startDate: day, endDate: day, filterByUsername: agent.username };
-  const [report, m1, m3] = await Promise.all([
+  const [report, m1, m3, protests] = await Promise.all([
     json('report/daily-report/all', { filterByReportType: 'ONE', filterByDate: day, filterByLevel: 'agent', filterByUserCode: agent.userCode }),
     json('report/total-report/all', totals),
     json('send/total-report/all', totals),
+    fetchProtests(json, day),
   ]);
   const daily = dailyCells((report?.data?.items ?? []).map((it) => [it.lotteryType ?? it.upperLineSale?.lotteryType, it.upperLineSale?.summary]));
   // A member with bets who isn't in the saved list (a new one): refresh the list, then filter exactly.
@@ -177,8 +184,66 @@ async function fetchDay(json, agent, day) {
   if ([...settlements(m1), ...settlements(m3)].some((r) => !mine.has(r.userCode) && looksOurs(r) && totalBet(r) > 0)) {
     mine = new Set((await membersOf(json, agent, { refresh: true })).map((m) => m.userCode));
   }
-  return { daily, m1: memberRows(m1, mine), m3: memberRows(m3, mine) };
+  return { daily, m1: memberRows(m1, mine), m3: memberRows(m3, mine), p: protestRows(protests, mine) };
 }
+
+/** The template's lottery code (Tbl_02's Lottery Type) for an API lotteryType: LEAP → MHSB, VN1 → MC, … */
+const LT_CODE = { LEAP: 'MHSB', VN1: 'MC', VN2: 'MT', TN: 'TC', KH: 'KH', SC: 'SC', TH: 'TH', KP: 'KP' };
+
+/** 'HH:MM' (Phnom Penh) of the API's createdAt (epoch ms, or a 'YYYY-MM-DD HH:MM:SS' / ISO string). */
+function clock(v) {
+  if (typeof v === 'number') return new Date(v + 7 * 3600 * 1000).toISOString().slice(11, 16);
+  const m = /(\d{2}:\d{2})/.exec(String(v ?? ''));
+  return m ? m[1] : '';
+}
+
+/**
+ * The day's protested tickets (តវ៉ា) of everyone the login can see, from
+ * ticket-report with isProtest (one lottery per call, paged): [{ userCode,
+ * username, lt, ticket, time, c2, c3, status }] (c2: 1D + 2D stake, c3: 3D +
+ * 4D + 5D, in ៛; status PENDING / APPROVED). Null if the API refuses it, so a
+ * login without that report still gets its days.
+ */
+async function fetchProtests(json, day) {
+  try {
+    const lists = await Promise.all(Object.keys(LT_CODE).map(async (type) => {
+      const out = [];
+      const seen = new Set();
+      for (let page = 1; page <= 20; page++) {
+        const reply = await json('ticket-report', { filterByLotteryType: type, filterByDate: day, isProtest: true, keyword: 'all', page, size: 100 });
+        const tickets = (reply?.data?.tickets ?? []).filter((t) => !seen.has(t.ticketNumber));
+        for (const t of tickets) {
+          seen.add(t.ticketNumber);
+          const khr = (k) => num(t[k]?.totalKhr?.betAmount);
+          out.push({
+            userCode: t.userCode,
+            username: t.username,
+            lt: LT_CODE[type],
+            ticket: String(t.ticketNumber ?? ''),
+            time: clock(t.createdAt),
+            c2: khr('total1Digit') + khr('total2Digit'),
+            c3: khr('total3Digit') + khr('total4Digit') + khr('total5Digit'),
+            status: String(t.protestStatus ?? ''),
+          });
+        }
+        if (!tickets.length || (reply?.data?.tickets ?? []).length < 100) break;
+      }
+      return out;
+    }));
+    const all = lists.flat();
+    if (all.length) console.log(`តវ៉ា ${day}: ${all.length} ticket(s) ${JSON.stringify(Object.fromEntries([...new Set(all.map((t) => t.status))].map((s) => [s, all.filter((t) => t.status === s).length])))}`);
+    return all;
+  } catch (e) {
+    console.warn(`តវ៉ា ${day}: ticket-report failed —`, e?.message ?? e);
+    return null;
+  }
+}
+
+/** This agent's members' protests (all statuses kept; sheetimage counted() picks the ones that count), by time. */
+const protestRows = (all, mine) => (all === null ? null : all
+  .filter((t) => mine.has(t.userCode))
+  .sort((a, b) => a.username.localeCompare(b.username) || a.time.localeCompare(b.time))
+  .map(({ userCode, ...t }) => t));
 
 const settlements = (reply) => reply?.data?.settlements ?? [];
 
@@ -219,11 +284,12 @@ export async function collectLoginDay(login, day, { agentReport = null } = {}) {
       agentReport ?? json('report/daily-report/all', { filterByReportType: 'ONE', filterByDate: day, filterByLevel: 'agent' }),
       json('report/total-report/all', totals),
       json('send/total-report/all', totals),
+      fetchProtests(json, day),
     ]);
   } catch (e) {
     return { agents: list.length, error: e.message };
   }
-  const [report, m1, m3] = replies;
+  const [report, m1, m3, protests] = replies;
   const known = () => new Set(list.flatMap((a) => parseList(a.members).map((m) => m.userCode)));
   if ([...settlements(m1), ...settlements(m3)].some((r) => !known().has(r.userCode) && totalBet(r) > 0)) list = await syncAgents(login);
   for (const agent of list) {
@@ -234,7 +300,7 @@ export async function collectLoginDay(login, day, { agentReport = null } = {}) {
       const rows = (u?.items ?? []).filter((r) => r.username === agent.username);
       return [it.lotteryType ?? u?.lotteryType, rows.length ? Object.fromEntries(Object.values(DAILY_FIELDS).map((f) => [f, rows.reduce((n, r) => n + num(r[f]), 0)])) : null];
     }));
-    const row = { data: JSON.stringify({ daily, m1: memberRows(m1, mine), m3: memberRows(m3, mine) }), fetchedAt: now() };
+    const row = { data: JSON.stringify({ daily, m1: memberRows(m1, mine), m3: memberRows(m3, mine), p: protestRows(protests, mine) }), fetchedAt: now() };
     await db.insert(agentDailyTotals).values({ agentCode: agent.userCode, day, ...row })
       .onConflictDoUpdate({ target: [agentDailyTotals.agentCode, agentDailyTotals.day], set: row }).run();
   }
@@ -274,7 +340,10 @@ export async function collectDays(login, agent, wanted, { budgetMs = 12000, refr
   const stale = new Set(days);
   for (const r of rows) {
     if (!days.includes(r.day)) continue;
-    saved.set(r.day, JSON.parse(r.data)); // a stale row still counts if it can't be fetched now
+    const data = JSON.parse(r.data);
+    saved.set(r.day, data); // a stale row still counts if it can't be fetched now
+    // Saved before តវ៉ា was fetched (no `p`): fetched once more.
+    if (!('p' in data)) continue;
     // savedFirst (the Mini App): any saved day is used as it is; the cron keeps
     // them current (the lottery schedule, and yesterday until it's final).
     if ((savedFirst || isCurrent(r, r.day, todayKey)) && !(refresh && r.day === todayKey)) stale.delete(r.day);
@@ -504,13 +573,14 @@ export async function buildWorkbook(templateBytes, agent, month, days, members) 
 
   let mem = bk.sheet('Member');
   for (const day of [...days.keys()].sort()) {
-    const { daily, m1, m3 } = days.get(day);
+    const { daily, m1, m3, p } = days.get(day);
     const tab = String(Number(day.slice(8)));
     let s = bk.sheet(tab);
     for (const [ref, v] of Object.entries(daily)) s = put(s, ref, v);
     bk.setSheet(tab, s);
     mem = appendRows(mem, T1, day, listed(m1));
     mem = appendRows(mem, T3, day, listed(m3));
+    mem = appendRows(mem, T2, day, listed((p ?? []).filter(counted)));
   }
   bk.setSheet('Member', mem);
   return bk.save();
