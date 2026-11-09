@@ -53,17 +53,6 @@ const num = (v) => Number(v) || 0;
 const totalBet = (r) => [1, 2, 3, 4, 5].reduce((n, d) => n + num(r[`betAmount${d}DKhr`]) + num(r[`betAmount${d}DUsd`]), 0);
 
 
-/** The logged-in user's code from a JWT (userCode / user_code), or null. */
-function tokenUserCode(token) {
-  try {
-    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    const p = JSON.parse(atob(part.padEnd(part.length + ((4 - (part.length % 4)) % 4), '=')));
-    return p.userCode ?? p.user_code ?? null;
-  } catch {
-    return null;
-  }
-}
-
 /** A signed-in JSON getter for a login (getLogin with secret). */
 function sessionFor(login) {
   if (!login?.baseUrl) throw new Error('No lottery login for this.');
@@ -103,7 +92,7 @@ async function listUsers(json, userCode, level) {
     const fresh = rows.filter((r) => !seen.has(r.userCode ?? r.code));
     for (const r of fresh) {
       seen.add(r.userCode ?? r.code);
-      out.push({ username: r.username ?? r.userName, userCode: r.userCode ?? r.code, nickname: r.nickname ?? '' });
+      out.push({ username: r.username ?? r.userName, userCode: r.userCode ?? r.code, nickname: r.nickname ?? '', agentCode: r.agentCode ?? null });
     }
     if (!fresh.length || rows.length < 50) break;
   }
@@ -118,16 +107,23 @@ export const getAgent = (id) => db.select().from(agents).where(eq(agents.id, id)
 
 /** Refreshes a login's agents and their members from the API. Returns the list. */
 export async function syncAgents(login) {
-  const { json, token } = sessionFor(login);
-  const code = tokenUserCode(await token());
-  if (!code) throw new Error('Can’t tell the login’s user code from its token.');
-  const found = await listUsers(json, code, 'agent');
+  const { json } = sessionFor(login);
+  // Every agent the login can see, whatever its level (super-senior, senior,
+  // master…): with no userCode the API scopes the list by the token; with the
+  // login's own code it would match only agents whose master is that code.
+  const found = await listUsers(json, 'all', 'agent');
   const keep = new Set(found.map((a) => a.userCode));
   for (const a of await loginAgents(login.id)) {
     if (!keep.has(a.userCode)) await db.delete(agents).where(eq(agents.id, a.id)).run();
   }
-  for (const a of found) {
-    const members = JSON.stringify(await listUsers(json, a.userCode, 'member'));
+  // Every member in one paged list too (each row names its agent), rather
+  // than a call per agent; an agent with none listed is asked on its own.
+  const everyone = found.length ? await listUsers(json, 'all', 'member') : [];
+  const byAgent = new Map();
+  for (const { agentCode, ...m } of everyone) if (agentCode) byAgent.set(agentCode, [...(byAgent.get(agentCode) ?? []), m]);
+  for (const { agentCode: _, ...a } of found) {
+    const list = byAgent.get(a.userCode) ?? (everyone.some((m) => m.agentCode) ? [] : (await listUsers(json, a.userCode, 'member')).map(({ agentCode: __, ...m }) => m));
+    const members = JSON.stringify(list);
     await db.insert(agents).values({ loginId: login.id, ...a, members })
       .onConflictDoUpdate({ target: [agents.loginId, agents.userCode], set: { username: a.username, nickname: a.nickname, members } })
       .run();
@@ -144,7 +140,7 @@ async function membersOf(json, agent, { refresh = false } = {}) {
     // broken JSON: fetch it again
   }
   if (!list.length) {
-    list = await listUsers(json, agent.userCode, 'member');
+    list = (await listUsers(json, agent.userCode, 'member')).map(({ agentCode, ...m }) => m);
     agent.members = JSON.stringify(list);
     await db.update(agents).set({ members: agent.members }).where(eq(agents.id, agent.id)).run();
   }
