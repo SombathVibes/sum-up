@@ -79,3 +79,6 @@ export async function renderImages() {
 
 /** A secret or var by name (process.env here), '' if unset. */
 export const secret = (name) => String(process.env[name] ?? '');
+
+/** Service bindings exist only on Cloudflare: none here (callers fall back to fetch). */
+export const service = () => null;

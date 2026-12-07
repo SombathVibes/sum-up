@@ -25,6 +25,9 @@ let envRef = {};
 /** A Worker secret or var by name (e.g. MS_CLIENT_ID for ☁️ OneDrive), '' if unset. */
 export const secret = (name) => String(envRef[name] ?? '');
 
+/** A service binding (another Worker of this account) by name, or null if unbound. */
+export const service = (name) => envRef[name] ?? null;
+
 /** The Worker's env for this request: BOT_TOKEN (secret), DB (D1), and TELEGRAM_API for tests. */
 export function bindEnv(env) {
   botToken = env.BOT_TOKEN ?? '';

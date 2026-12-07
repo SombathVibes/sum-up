@@ -608,12 +608,23 @@ async function handleSync(data, chat, show, admin, role) {
   }
 
   const now = today();
+  // A failed helper call says so (and the menu comes back), rather than leaving ⏳ on screen.
+  const failed = (e) => {
+    console.error('sync failed', e);
+    return show(`⚠️ Sync failed — ${String(e?.message ?? e).slice(0, 200)}\nសូមព្យាយាមម្ដងទៀត។`, {
+      reply_markup: { inline_keyboard: [[{ text: '⬅️ ត្រឡប់ក្រោយ', callback_data: 'SYNC_MENU' }]] },
+    });
+  };
   if (data === 'SYNC_YEAR') {
     // One helper call per month keeps each call small (Workers limit CPU time per request).
     let count = 0;
-    for (let m = 1; m <= now.m; m++) {
-      await show(`🗓️ Syncing all messages from this year...\n⏳ ${m}/${now.m}`);
-      count += await syncRange(group, monthRange(now.y, m));
+    try {
+      for (let m = 1; m <= now.m; m++) {
+        await show(`🗓️ Syncing all messages from this year...\n⏳ ${m}/${now.m}`);
+        count += await syncRange(group, monthRange(now.y, m));
+      }
+    } catch (e) {
+      return failed(e);
     }
     return show(`✅ Sync completed successfully! (${count} payments)`);
   }
@@ -627,6 +638,11 @@ async function handleSync(data, chat, show, admin, role) {
 
   const [loading, range] = entry;
   await show(`${loading}\n⏳ Please wait...`);
-  const count = await syncRange(group, range);
+  let count;
+  try {
+    count = await syncRange(group, range);
+  } catch (e) {
+    return failed(e);
+  }
   await show(`✅ Sync completed successfully! (${count} payments)`);
 }

@@ -41,6 +41,9 @@
   // 🖼 the agent day images: Cloudflare's headless browser screenshots the page
   // (lib/sheetimage.js). Free plan: 10 browser-minutes a day, one every 10 s.
   "browser": { "binding": "BROWSER" },
+  // The sync helper (sync-helper/): a Worker can't fetch another Worker of the
+  // same account by its workers.dev URL (error 1042), so it's bound instead.
+  "services": [{ "binding": "SYNC_HELPER", "service": "sumup-sync" }],
   // Every minute: the lottery logins' schedule and yesterday's agent days.
   "triggers": { "crons": ["* * * * *"] },
   "observability": { "enabled": true }

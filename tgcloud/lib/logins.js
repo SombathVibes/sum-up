@@ -10,7 +10,7 @@
 import { api, db, fetch } from 'sdk';
 import { asc, eq } from 'sdk/db';
 import { lotteryLogins } from '../schema.js';
-import { SYNC_HELPER_SECRET, SYNC_HELPER_URL } from './config.js';
+import { helperPost } from './helper.js';
 import { now, pad2 } from './dates.js';
 import { getSetting, setSetting } from './store.js';
 
@@ -125,11 +125,7 @@ export async function pushSchedule() {
   const times = [...new Set((await listLogins()).filter((l) => l.enabled).flatMap((l) => l.times))].sort();
   try {
     const bot = (await api.getMe()).username;
-    const res = await fetch(`${SYNC_HELPER_URL}/schedule`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${SYNC_HELPER_SECRET}` },
-      body: JSON.stringify({ times, bot }),
-    });
+    const res = await helperPost('/schedule', { times, bot });
     if (!res.ok) throw new Error(`${res.status} ${await res.text()}`);
     return true;
   } catch (e) {

@@ -2,26 +2,19 @@
 // group history as a Telegram user account. Bots can't see other bots' messages,
 // so this is the only way in.
 
-import { fetch } from 'sdk';
-import { SYNC_HELPER_SECRET, SYNC_HELPER_URL, WHITELIST_BOTS } from './config.js';
+import { WHITELIST_BOTS } from './config.js';
+import { helperPost } from './helper.js';
 import { monthRange, today } from './dates.js';
 import { parseAmount } from './parse.js';
 import { markSynced, replaceMessagesInRange, saveMessages } from './store.js';
 
 async function fetchHistory({ chatId, minId = 0, since, until }) {
-  const res = await fetch(`${SYNC_HELPER_URL}/history`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${SYNC_HELPER_SECRET}`,
-    },
-    body: JSON.stringify({
-      chatId,
-      minId,
-      since,
-      until,
-      senders: Object.keys(WHITELIST_BOTS).map(Number),
-    }),
+  const res = await helperPost('/history', {
+    chatId,
+    minId,
+    since,
+    until,
+    senders: Object.keys(WHITELIST_BOTS).map(Number),
   });
   if (!res.ok) throw new Error(`Sync helper ${res.status}: ${await res.text()}`);
   return res.json(); // { messages: [{ id, date, senderId, text }], maxId }
