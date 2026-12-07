@@ -7,10 +7,20 @@ import { TRIAL_MONTHS } from './config.js';
 import { now } from './dates.js';
 
 const PP_OFFSET = 7 * 3600;
-const INSERT_CHUNK = 100;
+// D1 binds at most 100 values per statement: a payment row is 7 (group, message
+// id, bot, amount, currency, date, text), so 14 rows at most; 12 leaves room.
+const INSERT_CHUNK = 12;
 
-export const getGroup = (tgId) =>
+/** The group with this chat id exactly (not its pre-upgrade id), or undefined. */
+const groupByChat = (tgId) =>
   db.select().from(groups).where(eq(groups.tgId, tgId)).get();
+
+/**
+ * A group by its chat id; a supergroup's old chat id (prevTgId: a button
+ * tapped in the chat from before the upgrade) finds it too.
+ */
+export const getGroup = async (tgId) => (await groupByChat(tgId))
+  ?? (tgId ? await db.select().from(groups).where(eq(groups.prevTgId, tgId)).get() : undefined);
 
 /** A group by its own id (groups.id), or undefined. */
 export const getGroupById = (id) =>
@@ -42,9 +52,9 @@ export async function upsertGroup(tgId, name, { trial = true } = {}) {
  * Safe to call twice (Telegram sends the change in both chats).
  */
 export async function migrateGroup(oldTgId, newTgId) {
-  const old = await getGroup(oldTgId);
-  if (!old || oldTgId === newTgId) return;
-  const dup = await getGroup(newTgId);
+  const old = await groupByChat(oldTgId);
+  if (!old || oldTgId === newTgId) return; // none, or already moved
+  const dup = await groupByChat(newTgId);
   if (dup) {
     const from = dup.id;
     const to = old.id;
