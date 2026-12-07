@@ -139,7 +139,7 @@ export default async function (message) {
           break;
         }
         const daily = lottery.enabled && !!lottery.memberCode;
-        await api.sendMessage({ chat_id: chatId, text: menuText(status), reply_markup: menuKeyboard(canManage(role), status, daily) });
+        await api.sendMessage({ chat_id: chatId, text: menuText(status, daily), reply_markup: menuKeyboard(canManage(role), status, daily) });
         break;
       }
 

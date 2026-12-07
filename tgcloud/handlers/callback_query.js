@@ -391,16 +391,24 @@ async function handle(query) {
 
     switch (key) {
       // Menus are built for whoever tapped, so only admins see the Sync row.
+      // 📊 with no lottery report: the menu is already the bank report's choice.
+      case 'BANK':
+        {
+          const cfg = await dailyConfig(group.id);
+          if (cfg.enabled && cfg.memberCode) return showScreen(bankTypePicker());
+        }
+      // falls through
       case 'BACK': {
         const [status, cfg, title] = await Promise.all([accessStatus(group), dailyConfig(group.id), scopedId ? groupTitle(group) : null]);
         // 📊 Excel / 🖼 only in the private panel, for groups that follow a login:
         // this group's 🛠 managers (and super admins), or whoever added the login.
         const excel = !!scopedId && !!cfg.loginId
           && (manager || ownsLogin(await loginRole(query.from), query.from, await getLogin(cfg.loginId)));
-        const { inline_keyboard } = menuKeyboard(manager, status, cfg.enabled && !!cfg.memberCode, excel);
+        const lottery = cfg.enabled && !!cfg.memberCode;
+        const { inline_keyboard } = menuKeyboard(manager, status, lottery, excel);
         // In the private panel: the group's name on top, and a way back to all groups.
         if (scopedId) {
-          return show(`${title}\n${menuText(status)}`, {
+          return show(`${title}\n${menuText(status, lottery)}`, {
             parse_mode: 'HTML',
             reply_markup: {
               inline_keyboard: [
@@ -410,11 +418,10 @@ async function handle(query) {
             },
           });
         }
-        return show(menuText(status), { reply_markup: { inline_keyboard } });
+        return show(menuText(status, lottery), { reply_markup: { inline_keyboard } });
       }
       // 📊 the bank report: the type choice (📋 today / 💰 this week), like the lottery report;
       // the day picker (DAILY: older messages' menu); 💰 its weeks and months.
-      case 'BANK':    return showScreen(bankTypePicker());
       case 'DAILY':   return showScreen(await bankDays(0));
       case 'BANKTOT':
       case 'WEEKLY':

@@ -26,11 +26,14 @@ export const WARN_DAYS = 7;
  * dailyReport the 📥 lottery report (switched on for the group), agentExcel
  * 📊 Excel ភ្នាក់ងារ (the private admin panel, and the group's report signs in).
  * ⭐ ការជាវ only within WARN_DAYS of the end (and not for lifetime groups).
+ * Without the lottery report there's nothing to choose between, so the menu
+ * is the bank report's own type choice (📋 / 💰).
  */
 export const menuKeyboard = (admin = false, status = null, dailyReport = false, agentExcel = false) => keyboard([
-  [btn(`📊 ${BANK_REPORT}`, 'BANK', 'primary')],
   // Only groups a super admin switched Daily report on for (lib/daily.js).
-  dailyReport ? [btn('📥 របាយការណ៍ឆ្នោត', 'DRTYPE', 'primary')] : [],
+  ...(dailyReport
+    ? [[btn(`📊 ${BANK_REPORT}`, 'BANK', 'primary')], [btn('📥 របាយការណ៍ឆ្នោត', 'DRTYPE', 'primary')]]
+    : bankTypeRows()),
   !status || (status.kind !== 'lifetime' && status.daysLeft <= WARN_DAYS) ? [btn('⭐ ការជាវ', 'BILLING')] : [],
   agentExcel ? [btn('📊 Excel / 🖼 រូបភាព ភ្នាក់ងារ', 'XL')] : [],
   admin ? [btn('⚙️ Sync', 'SYNC_MENU')] : [],
@@ -42,9 +45,11 @@ export const menuKeyboard = (admin = false, status = null, dailyReport = false, 
  * e.g. '📅 សុពលភាពដល់ 03/12/2026 · នៅសល់ 29 ថ្ងៃ'; a warning in the last
  * WARN_DAYS days unless it renews by itself.
  */
-export function menuText(status) {
-  if (!status) return MENU_TEXT;
-  if (status.kind === 'lifetime') return `♾️ អចិន្ត្រៃយ៍\n${MENU_TEXT}`;
+export function menuText(status, dailyReport = true) {
+  // No lottery report: the menu is the bank report's type choice (menuKeyboard).
+  const title = dailyReport ? MENU_TEXT : `📊 ${BANK_REPORT}\nជ្រើសរើសប្រភេទរបាយការណ៍:`;
+  if (!status) return title;
+  if (status.kind === 'lifetime') return `♾️ អចិន្ត្រៃយ៍\n${title}`;
   const end = dayOf(status.end);
   const date = `${pad2(end.d)}/${pad2(end.m)}/${end.y}`;
   const left = `នៅសល់ ${status.daysLeft} ថ្ងៃ`;
@@ -53,8 +58,14 @@ export function menuText(status) {
   else if (status.daysLeft <= WARN_DAYS) line = `⚠️ ផុតកំណត់ ${date} · ${left} — ចុច ⭐ ការជាវ`;
   else if (status.kind === 'trial') line = `📅 សាកល្បងដល់ ${date} · ${left}`;
   else line = `📅 សុពលភាពដល់ ${date} · ${left}`;
-  return `${line}\n${MENU_TEXT}`;
+  return `${line}\n${title}`;
 }
+
+/** 📋 today's bank report / 💰 this week's: the bank report's type choice. */
+const bankTypeRows = () => [
+  [btn('📋 របាយការណ៍ប្រចាំថ្ងៃ', 'TODAY', 'primary')],
+  [btn('💰 របាយការណ៍សរុប', 'THIS_WEEK', 'primary')],
+];
 
 /**
  * BANK: what 📊 opens on, like the 📥 lottery report: the report type first.
@@ -65,11 +76,7 @@ export function bankTypePicker() {
   return {
     text: `<b>📊 ${BANK_REPORT}</b>\nជ្រើសរើសប្រភេទរបាយការណ៍:`,
     parse_mode: 'HTML',
-    reply_markup: keyboard([
-      [btn('📋 របាយការណ៍ប្រចាំថ្ងៃ', 'TODAY', 'primary')],
-      [btn('💰 របាយការណ៍សរុប', 'THIS_WEEK', 'primary')],
-      BACK,
-    ]),
+    reply_markup: keyboard([...bankTypeRows(), BACK]),
   };
 }
 
