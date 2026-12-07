@@ -52,10 +52,15 @@ export async function syncNew(group) {
   return rows.length;
 }
 
-/** Re-reads a whole range and replaces what is stored for it. */
+/**
+ * Re-reads a whole range and replaces what is stored for it. A group upgraded
+ * to a supergroup also has its history from before the upgrade read from the
+ * old chat (prevTgId); if that fails, nothing is replaced.
+ */
 export async function syncRange(group, range) {
   const result = await fetchHistory({ chatId: group.tgId, since: range.start, until: range.end });
-  const rows = toRows(result.messages);
+  const before = group.prevTgId ? await fetchHistory({ chatId: group.prevTgId, since: range.start, until: range.end }) : { messages: [] };
+  const rows = toRows([...result.messages, ...before.messages]);
   await replaceMessagesInRange(group.id, range, rows);
   await markSynced(group.id, result.maxId);
   return rows.length;

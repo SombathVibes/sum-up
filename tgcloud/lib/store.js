@@ -34,6 +34,47 @@ export async function upsertGroup(tgId, name, { trial = true } = {}) {
   return group;
 }
 
+/**
+ * Telegram upgraded a group to a supergroup: same group, new chat id. The
+ * group keeps its record (payments, plan, admins, settings) under the new
+ * id, with the old one in prevTgId. If the bot already made a record for the
+ * new id, that one's rows move over (its own trial dropped) and it goes.
+ * Safe to call twice (Telegram sends the change in both chats).
+ */
+export async function migrateGroup(oldTgId, newTgId) {
+  const old = await getGroup(oldTgId);
+  if (!old || oldTgId === newTgId) return;
+  const dup = await getGroup(newTgId);
+  if (dup) {
+    const from = dup.id;
+    const to = old.id;
+    const steps = [
+      // Payments: the ones already stored for the group stay (uq_messages_payment).
+      sql`UPDATE OR IGNORE messages SET group_id = ${to} WHERE group_id = ${from}`,
+      sql`DELETE FROM messages WHERE group_id = ${from}`,
+      sql`DELETE FROM subscriptions WHERE group_id = ${from} AND is_trial = 1`,
+      sql`UPDATE subscriptions SET group_id = ${to} WHERE group_id = ${from}`,
+      sql`UPDATE OR IGNORE admin_groups SET group_id = ${to} WHERE group_id = ${from}`,
+      sql`DELETE FROM admin_groups WHERE group_id = ${from}`,
+      // One-row settings: the old record's win; the new one's only if it had none.
+      ...['group_lottery_settings', 'group_auto_send', 'group_gdrive'].flatMap((t) => [
+        sql`UPDATE OR IGNORE ${sql.raw(t)} SET group_id = ${to} WHERE group_id = ${from}`,
+        sql`DELETE FROM ${sql.raw(t)} WHERE group_id = ${from}`,
+      ]),
+      sql`DELETE FROM groups WHERE id = ${from}`,
+    ];
+    for (const q of steps) await db.run(q);
+  }
+  await db.update(groups).set({
+    tgId: newTgId,
+    prevTgId: oldTgId,
+    lifetime: old.lifetime || !!dup?.lifetime,
+    // The helper's message ids restart in the new chat.
+    lastMessageId: 0,
+  }).where(eq(groups.id, old.id)).run();
+  console.log(`group ${old.id} upgraded: ${oldTgId} → ${newTgId}${dup ? ` (merged record ${dup.id})` : ''}`);
+}
+
 export async function createTrial(groupId) {
   const start = now();
   await db.insert(subscriptions).values({

@@ -14,6 +14,9 @@ export const groups = table('groups', {
   // account's numbering; live bot messages don't move it).
   lastMessageId: integer('last_message_id').notNull().default(0),
   lastSyncedAt:  integer('last_synced_at').notNull().default(0),
+  // The chat id before Telegram upgraded the group to a supergroup (0: never):
+  // its history from before the upgrade stays under that id (lib/sync.js).
+  prevTgId:      integer('prev_tg_id').notNull().default(0),
   // Telegram Stars subscription: '' (none), 'active', 'canceled' (runs to the
   // end of the paid period), or 'failed' (last renewal payment failed).
   billingStatus: text('billing_status').notNull().default(''),

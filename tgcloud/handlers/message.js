@@ -13,12 +13,15 @@ import { listLogins, pushSchedule } from '../lib/logins.js';
 import { runDue } from '../lib/schedule.js';
 import { forwardReceipt, isReceipt } from '../lib/receipts.js';
 import { parseAmount } from '../lib/parse.js';
-import { getGroup, hasActiveSubscription, listGroups, saveMessages, setSetting, upsertGroup } from '../lib/store.js';
+import { getGroup, hasActiveSubscription, listGroups, migrateGroup, saveMessages, setSetting, upsertGroup } from '../lib/store.js';
 import { addAdmin, canManage, isSuper, roleIn } from '../lib/roles.js';
 import { parseCommand, sendScreen, sendSupport } from '../lib/telegram.js';
 import { menuKeyboard, menuText, syncMenu } from '../lib/ui.js';
 
 export default async function (message) {
+  // The group became a supergroup (new chat id): keep it as the same group.
+  if (message.migrate_to_chat_id) return migrateGroup(message.chat.id, message.migrate_to_chat_id);
+  if (message.migrate_from_chat_id) return migrateGroup(message.migrate_from_chat_id, message.chat.id);
   // Never answer another bot: that is how bot-to-bot loops start.
   if (message.from?.is_bot) return savePayment(message);
   if (message.successful_payment) return recordPayment(message);
