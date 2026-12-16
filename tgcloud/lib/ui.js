@@ -250,8 +250,8 @@ export function reportKeyboard(key, prev, next, view, { day = false, month = fal
   return keyboard(rows);
 }
 
-/** The sync menu; the Lifetime switch is for super admins only. */
-export const syncMenu = (lifetime = false, superAdmin = true) => ({
+/** The sync menu of `group` (none yet: null); the 📤 21:00 bank report and Lifetime switches are for super admins only. */
+export const syncMenu = (group = null, superAdmin = true) => ({
   text: 'Welcome to Sync ✋\nChoose an option:',
   reply_markup: keyboard([
     [btn('📂 Sync only group', 'SYNC_GROUP')],
@@ -259,7 +259,8 @@ export const syncMenu = (lifetime = false, superAdmin = true) => ({
     [btn('📆 Sync this week', 'SYNC_WEEK')],
     [btn('🗓️ Sync this year', 'SYNC_YEAR')],
     [btn('🔄 Renew', 'RENEW'), btn('🧾 History', 'HISTORY')],
-    superAdmin ? [btn(lifetime ? '♾️ Lifetime: ON' : '♾️ Lifetime: OFF', 'LIFETIME')] : [],
+    superAdmin ? [btn(`📤 Auto report 9PM: ${group?.bankAutoBy ? 'ON' : 'OFF'}`, 'BANKAUTO')] : [],
+    superAdmin ? [btn(`♾️ Lifetime: ${group?.lifetime ? 'ON' : 'OFF'}`, 'LIFETIME')] : [],
     [btn('⬅️ ត្រឡប់ក្រោយ', 'BACK'), btn('បិទ', 'CLOSE')],
   ]),
 });

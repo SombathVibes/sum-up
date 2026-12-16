@@ -29,6 +29,7 @@ import { runDue } from '../tgcloud/lib/schedule.js';
 import { pruneActivity } from '../tgcloud/lib/activity.js';
 import { alertRunProblems, checkBigDays, remindRenewals } from '../tgcloud/lib/alerts.js';
 import { runAutoSends } from '../tgcloud/lib/autosend.js';
+import { runBankAuto } from '../tgcloud/lib/bankauto.js';
 import { finishConnect } from '../tgcloud/lib/gdrive.js';
 import { logActivity } from '../tgcloud/lib/activity.js';
 
@@ -176,11 +177,12 @@ export default {
       await job('login alerts', () => alertRunProblems(ran));
       await job('big-day alerts', checkBigDays);
       const sent = await job('auto-send', runAutoSends);
+      const bank = await job('bank auto', runBankAuto);
       await job('renew reminders', remindRenewals);
       await job('yesterday', async () => collectYesterday((await listLogins({ secret: true })).filter((l) => l.enabled && l.baseUrl)));
       // Once a day is plenty: just after midnight.
       if (new Date(event.scheduledTime + 7 * 3600 * 1000).toISOString().slice(11, 16) === '00:05') await job('activity prune', pruneActivity);
-      console.log(`✓ scheduled (${event.cron}): ${ran.length} login run(s), ${sent ?? 0} auto-send(s)`);
+      console.log(`✓ scheduled (${event.cron}): ${ran.length} login run(s), ${sent ?? 0} auto-send(s), ${bank ?? 0} bank report(s)`);
     })());
   },
 };

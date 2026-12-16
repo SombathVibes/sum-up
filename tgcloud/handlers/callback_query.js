@@ -53,6 +53,7 @@ import {
   subscriptionHistory,
   totalsByBot, totalsByDay, upsertGroup,
 } from '../lib/store.js';
+import { setBankAuto } from '../lib/bankauto.js';
 import { syncNew, syncRange } from '../lib/sync.js';
 import { adminPanel, handleTeam, urgentPanel } from '../lib/admin.js';
 import { accessStatus, offerLabel, priceFor, priceLabel, subscriptionScreen } from '../lib/billing.js';
@@ -262,10 +263,10 @@ async function handle(query) {
     if (isPrivate && !canView(role)) return refuse('Use this in a group.');
     const manager = canManage(role);
 
-    if (data.startsWith('SYNC_') || data.startsWith('RENEW') || data === 'HISTORY' || data === 'LIFETIME') {
-      if (!manager || (data === 'LIFETIME' && role !== 'super')) return refuse('You are not admin 😡');
+    if (data.startsWith('SYNC_') || data.startsWith('RENEW') || data === 'HISTORY' || SUPER_SWITCH.has(data)) {
+      if (!manager || (SUPER_SWITCH.has(data) && role !== 'super')) return refuse('You are not admin 😡');
       await answer({ callback_query_id: query.id });
-      if (data === 'SYNC_MENU') return show(...menu(syncMenu((await getGroup(target.id))?.lifetime, role === 'super')));
+      if (data === 'SYNC_MENU') return show(...menu(syncMenu(await getGroup(target.id), role === 'super')));
       return handleSync(data, target, show, query.from, role);
     }
 
@@ -286,11 +287,11 @@ async function handle(query) {
 
     if (!group) {
       if (scopedId) return showScreen(await adminPanel(query.from));
-      return role === 'super' ? show(...menu(syncMenu(false, true))) : showScreen(await subscriptionScreen(target, null));
+      return role === 'super' ? show(...menu(syncMenu(null, true))) : showScreen(await subscriptionScreen(target, null));
     }
     // Admins see an expired group's reports from their private panel; in the group they get the sync menu.
     if (!scopedId && !(await hasActiveSubscription(group))) {
-      if (manager) return show(...menu(syncMenu(group.lifetime, role === 'super'))); // renew from here
+      if (manager) return show(...menu(syncMenu(group, role === 'super'))); // renew from here
       return showScreen(await subscriptionScreen(target, group));
     }
 
@@ -490,6 +491,9 @@ async function handle(query) {
   }
 }
 
+/** /sync switches only super admins have. */
+const SUPER_SWITCH = new Set(['LIFETIME', 'BANKAUTO']);
+
 const menu = ({ text, reply_markup }) => [text, { reply_markup }];
 
 /** How long 💰 totals may take before '⏳' shows (they fetch missing days). */
@@ -577,10 +581,20 @@ async function handleSync(data, chat, show, admin, role) {
   if (data === 'LIFETIME') {
     const lifetime = !group.lifetime;
     await setLifetime(group.id, lifetime);
-    const { reply_markup } = syncMenu(lifetime, role === 'super');
+    const { reply_markup } = syncMenu({ ...group, lifetime }, role === 'super');
     return show(lifetime
       ? `♾️ "${name}" now has lifetime access: no expiry, and no subscription button.`
       : `"${name}" is back on normal billing. Current period ends: ${endLabel}.`, { reply_markup });
+  }
+
+  if (data === 'BANKAUTO') {
+    const by = group.bankAutoBy ? 0 : admin.id;
+    const today9 = await setBankAuto(group.id, by);
+    await logActivity(admin, 'group.bankauto', name, by ? 'ON · ⏰ 21:00' : 'OFF');
+    const { reply_markup } = syncMenu({ ...group, bankAutoBy: by }, role === 'super');
+    return show(by
+      ? `📤 "${name}": the bank report will be posted in the group every day at 9:00 PM, starting ${today9 ? 'today' : 'tomorrow'}.`
+      : `📤 "${name}": the 9:00 PM bank report is off.`, { reply_markup });
   }
 
   if (data.startsWith('RENEW_')) {

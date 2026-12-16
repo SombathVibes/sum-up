@@ -11,6 +11,7 @@ const LABEL = {
   'platforms.save': '🌐 Platform',
   'group.lottery': '📥 ឆ្នោតក្រុម',
   'group.autosend': '📤 ផ្ញើស្វ័យប្រវត្តិ',
+  'group.bankauto': '📤 របាយការណ៍ធនាគារ 21:00',
   'group.gdrive': '☁️ Google Drive ក្រុម',
   'gdrive.connect': '☁️ ភ្ជាប់ Google Drive',
   'gdrive.remove': '☁️ ផ្ដាច់ Google Drive',

@@ -20,7 +20,7 @@ A payment can arrive both live and through the helper. In basic groups each acco
 | Command | Who | What |
 |---|---|---|
 | `/menu` | anyone, in a group with access | The report menu (below). The first line shows when access ends. Managers also get a ⚙️ Sync row. Menus are rebuilt for whoever taps. |
-| `/sync` | managers of the group, super admins | Register the group (1-month trial), re-sync today / this week / this year, Renew, History, and (super admins) Lifetime |
+| `/sync` | managers of the group, super admins | Register the group (1-month trial), re-sync today / this week / this year, Renew, History, and (super admins) **📤 Auto report 9PM** (today's bank report posted in the group at 21:00 every day; off until switched on) and Lifetime |
 | `/start`, `/menu`, `/admin` in a private chat | admins | The **admin panel** (below). For everyone else a private chat only answers `/start`, `/terms` and `/paysupport`. |
 | `/setqr` | super admins, as the caption of a photo | Sets the payment QR shown on ⭐ ការជាវ |
 | `/terms` | anyone | Subscription terms (`TERMS_TEXT` in config) |

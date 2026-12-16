@@ -1,0 +1,98 @@
+// The 21:00 bank report (lib/bankauto.js) and its /sync switch, on an
+// in-memory database with a fake clock, Telegram and sync helper.
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+
+const root = new URL('../', import.meta.url);
+const SDK = { sdk: 'dev/sdk/index.js', 'sdk/db': 'dev/sdk/db.js' };
+registerHooks({ resolve: (s, c, n) => (SDK[s] ? { url: new URL(SDK[s], root).href, shortCircuit: true } : n(s, c)) });
+process.env.BOT_TOKEN = 'test';
+
+let clock;
+Date.now = () => clock;
+const at = (day, hhmm) => { clock = Date.parse(`${day}T${hhmm}:00+07:00`); };
+
+const sent = [];
+let helperUp = true;
+let refuse = null; // chat id whose messages fail
+globalThis.fetch = async (url, init) => {
+  const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+  if (String(url).endsWith('/history')) return helperUp ? Response.json({ messages: [], maxId: 5 }) : new Response('down', { status: 502 });
+  const method = String(url).split('/').at(-1);
+  if (/^(send|editMessageText)/.test(method)) {
+    if (body.chat_id === refuse) return Response.json({ ok: false, error_code: 403, description: 'Forbidden: bot was kicked' }, { status: 403 });
+    sent.push({ method, ...body });
+  }
+  return Response.json({ ok: true, result: method === 'getMe' ? { username: 'b' } : { message_id: 1 } });
+};
+
+const { open } = await import(new URL(SDK['sdk/db'], root).href);
+const schema = await import(new URL('tgcloud/schema.js', root).href);
+open(':memory:', schema);
+const { runBankAuto, setBankAuto } = await import(new URL('tgcloud/lib/bankauto.js', root).href);
+const { getGroup, saveMessages, upsertGroup } = await import(new URL('tgcloud/lib/store.js', root).href);
+const { ADMIN_IDS, WHITELIST_BOTS } = await import(new URL('tgcloud/lib/config.js', root).href);
+const onCallback = (await import(new URL('tgcloud/handlers/callback_query.js', root).href)).default;
+const BOSS = ADMIN_IDS[0];
+const BANK = Number(Object.keys(WHITELIST_BOTS)[0]);
+
+at('2026-12-16', '10:00');
+for (const id of [-1, -2, -3]) await upsertGroup(id, `G${id}`);
+const g1 = await getGroup(-1);
+await saveMessages(g1.id, [{ tgMessageId: 1, botTgId: BANK, amount: 400000, currency: 'KHR', date: clock / 1000, text: 'x' }]);
+
+// Off by default.
+at('2026-12-16', '21:00');
+assert.equal(await runBankAuto(), 0);
+assert.equal(sent.length, 0);
+
+// Switched on before 21:00: not before the time, once at it, again the next day.
+at('2026-12-16', '20:00');
+assert.equal(await setBankAuto(g1.id, 77), true);
+at('2026-12-16', '20:59');
+assert.equal(await runBankAuto(), 0);
+at('2026-12-16', '21:00');
+assert.equal(await runBankAuto(), 1);
+assert.deepEqual([sent.length, sent[0].chat_id], [1, -1]); // only the group switched on
+assert.ok(sent[0].rich_message.html.includes('16/12/2026') && sent[0].rich_message.html.includes('4,000') && sent[0].rich_message.html.includes('ស្វ័យប្រវត្តិ'));
+at('2026-12-16', '21:01');
+assert.equal(await runBankAuto(), 0);
+at('2026-12-17', '00:00');
+assert.equal(await runBankAuto(), 0);
+at('2026-12-17', '21:00');
+assert.equal(await runBankAuto(), 1);
+
+// Switched on after 21:00: from tomorrow.
+const g2 = await getGroup(-2);
+at('2026-12-17', '22:00');
+assert.equal(await setBankAuto(g2.id, 77), false);
+assert.equal(await runBankAuto(), 0);
+
+// The helper down: the report still goes, with a private warning. A refused group doesn't stop the other.
+sent.length = 0;
+helperUp = false;
+refuse = -1;
+at('2026-12-18', '21:00');
+assert.equal(await runBankAuto(), 1);
+assert.deepEqual(sent.filter((m) => m.chat_id === -2).length, 1);
+assert.equal(sent.filter((m) => m.chat_id === 77).length, 3); // 2 sync warnings, 1 not sent
+helperUp = true;
+refuse = null;
+
+// Expired: nothing is posted.
+at('2027-03-01', '21:00');
+assert.equal(await runBankAuto(), 0);
+
+// The /sync button: super admins only; on, then off.
+at('2026-12-19', '10:00');
+const tap = (id) => onCallback({ id: '1', from: { id, first_name: 'A' }, data: 'BANKAUTO', message: { message_id: 9, chat: { id: -3, type: 'group', title: 'G-3' } } });
+await tap(123456);
+assert.equal((await getGroup(-3)).bankAutoBy, 0);
+sent.length = 0;
+await tap(BOSS);
+assert.equal((await getGroup(-3)).bankAutoBy, BOSS);
+assert.ok(sent.at(-1).text.includes('starting today') && JSON.stringify(sent.at(-1).reply_markup).includes('9PM: ON'));
+await tap(BOSS);
+assert.equal((await getGroup(-3)).bankAutoBy, 0);
+assert.ok(JSON.stringify(sent.at(-1).reply_markup).includes('9PM: OFF'));
+console.log('BANK AUTO OK');

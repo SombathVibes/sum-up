@@ -134,7 +134,7 @@ export default async function (message) {
           : [false];
         if (!active) {
           // Managers land on the sync menu (register or renew); everyone else can subscribe.
-          if (canManage(role)) await api.sendMessage({ chat_id: chatId, ...syncMenu(group?.lifetime, role === 'super') });
+          if (canManage(role)) await api.sendMessage({ chat_id: chatId, ...syncMenu(group, role === 'super') });
           else await sendScreen(chatId, await subscriptionScreen(message.chat, group));
           break;
         }
@@ -149,7 +149,7 @@ export default async function (message) {
           await api.sendMessage({ chat_id: chatId, text: 'You are not admin 😡' });
           break;
         }
-        await api.sendMessage({ chat_id: chatId, ...syncMenu(group?.lifetime, role === 'super') });
+        await api.sendMessage({ chat_id: chatId, ...syncMenu(group, role === 'super') });
         break;
       }
     }

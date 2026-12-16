@@ -19,6 +19,7 @@ export function money(cents) {
 
 /** Who asked for the report, as a link to their profile: '@sombath' or their first name. */
 function byName(user) {
+  if (user?.auto) return '📤 ស្វ័យប្រវត្តិ'; // lib/bankauto.js
   if (!user?.id) return 'មិនស្គាល់';
   const label = user.username ? `@${user.username}` : user.first_name ?? 'មិនស្គាល់';
   return `<a href="tg://user?id=${user.id}">${escapeHtml(label)}</a>`;
