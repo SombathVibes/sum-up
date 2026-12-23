@@ -39,7 +39,7 @@ Laid out like the 📥 lottery report: `/menu` → **📊 របាយការ�
 
 ## Admin panel (private chat)
 
-- Lists the groups this admin may see (all of them for super admins), 10 per page, with days left: `📅 30d`, `⚠️ 2d` (10 days or less), `⛔` expired, `♾️` lifetime. The 5 most urgent are listed on top, and ⚠️ ផុតកំណត់ pages through all of them.
+- Opens on a short menu; **🏪 ក្រុម** lists the groups this admin may see (all of them for super admins; someone with one group gets it on the menu itself), 10 per page, with days left: `📅 30d`, `⚠️ 2d` (10 days or less), `⛔` expired, `♾️` lifetime. The 5 most urgent are listed on top, and ⚠️ ផុតកំណត់ pages through all of them.
 - Tapping a group opens its report menu and, for managers, Sync, Renew and History, without opening the group. Reports there start with the group's name, linked to the group when Telegram allows it. Buttons carry the group as `@<group id>:<data>`, and every action checks the user's role in that group.
 - Super admins also get **👥 អ្នកគ្រប់គ្រង** (see Roles).
 

@@ -55,7 +55,7 @@ import {
 } from '../lib/store.js';
 import { setBankAuto } from '../lib/bankauto.js';
 import { syncNew, syncRange } from '../lib/sync.js';
-import { adminPanel, handleTeam, urgentPanel } from '../lib/admin.js';
+import { adminPanel, groupsPanel, handleTeam, urgentPanel } from '../lib/admin.js';
 import { accessStatus, offerLabel, priceFor, priceLabel, subscriptionScreen } from '../lib/billing.js';
 import { TERMS_TEXT, WHITELIST_BOTS } from '../lib/config.js';
 import { dailyConfig, dayPicker, dayReportScreen, groupSubject, savedAgents, subjectOf, subjectPicker, tokenSubject, typePicker } from '../lib/daily.js';
@@ -217,7 +217,7 @@ async function handle(query) {
       if (data === 'ADMIN_HOME' || pageOf || urgentPage) {
         const panel = urgentPage
           ? await urgentPanel(query.from, Number(urgentPage[1]))
-          : await adminPanel(query.from, pageOf ? Number(pageOf[1]) : 0);
+          : pageOf ? await groupsPanel(query.from, Number(pageOf[1])) : await adminPanel(query.from);
         if (!panel) return refuse('Use this in a group.');
         await answer({ callback_query_id: query.id });
         scopedId = null;
@@ -414,7 +414,7 @@ async function handle(query) {
             reply_markup: {
               inline_keyboard: [
                 ...inline_keyboard.filter((r) => r[0]?.callback_data !== 'CLOSE'),
-                [{ text: '🛠 ក្រុមទាំងអស់', callback_data: 'ADMIN_HOME' }],
+                [{ text: '🛠 ក្រុមទាំងអស់', callback_data: 'ADMIN_P_0' }],
               ],
             },
           });

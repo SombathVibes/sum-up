@@ -43,10 +43,6 @@ function badge(status) {
   return `${status.daysLeft <= 10 ? '⚠️' : '📅'} ${status.daysLeft}d`;
 }
 
-/**
- * { text, parse_mode, reply_markup } for this user's panel, or null if they
- * have no groups and aren't a super admin (they keep the normal private chat).
- */
 const URGENT_SHOWN = 5;
 const groupButton = (r) =>
   btn(`🏪 ${r.group.name ?? r.group.tgId}  ${badge(r.status)}${r.role === 'view' ? ' · 👁' : ''}`, `GROUP_${r.group.tgId}`);
@@ -61,7 +57,13 @@ async function groupsWithStatus(user) {
   return { rows, urgent };
 }
 
-export async function adminPanel(user, page = 0) {
+/**
+ * The panel's home menu: { text, parse_mode, reply_markup }, or null if they
+ * have no groups and aren't a super admin (they keep the normal private chat).
+ * The groups are behind 🏪 ក្រុម (groupsPanel), so the menu stays short however
+ * many there are; someone with just one gets it right here.
+ */
+export async function adminPanel(user) {
   const superAdmin = await isSuper(user);
   const { rows, urgent } = await groupsWithStatus(user);
   if (!superAdmin && !rows.length) return null;
@@ -77,11 +79,11 @@ export async function adminPanel(user, page = 0) {
     if (urgent.length > URGENT_SHOWN) lines.push(`… +${urgent.length - URGENT_SHOWN} ទៀត`);
   }
   if (!rows.length) lines.push('', 'មិនទាន់មានក្រុមទេ។ បញ្ចូល bot ទៅក្នុងក្រុម ហើយចុច /sync → Sync only group។');
-  else lines.push('', 'ជ្រើសរើសក្រុម:');
+  else lines.push('', 'ជ្រើសរើស:');
 
-  const { items, p, pages } = pageOf(rows, page);
-  const keyboard = items.map((r) => [groupButton(r)]);
-  keyboard.push(...pagerRow(p, pages, (n) => `ADMIN_P_${n}`));
+  const keyboard = [];
+  if (rows.length === 1) keyboard.push([groupButton(rows[0])]);
+  else if (rows.length) keyboard.push([btn(`🏪 ក្រុម (${rows.length})`, 'ADMIN_P_0')]);
   if (urgent.length) keyboard.push([btn(`⚠️ ផុតកំណត់ (${urgent.length})`, 'ADMIN_URG_0')]);
   // 📥 the lottery report for anyone under a login, not tied to a group:
   // super admins (every login), managers (the logins they added).
@@ -90,8 +92,26 @@ export async function adminPanel(user, page = 0) {
   if (superAdmin) keyboard.push([btn('👥 អ្នកគ្រប់គ្រង', 'TEAM')]);
   // The admin Mini App (webapp/), once its address is in config.
   if (MINIAPP_URL) keyboard.push([{ text: '🖥 Admin app', web_app: { url: MINIAPP_URL } }]);
-  keyboard.push([btn('🔄', `ADMIN_P_${p}`), btn('បិទ', 'CLOSE')]);
+  keyboard.push([btn('🔄', 'ADMIN_HOME'), btn('បិទ', 'CLOSE')]);
   return { text: lines.join('\n'), parse_mode: 'HTML', reply_markup: { inline_keyboard: keyboard } };
+}
+
+/** ADMIN_P_<page>: every group this admin may see, paged. */
+export async function groupsPanel(user, page = 0) {
+  const { rows } = await groupsWithStatus(user);
+  if (!rows.length) return adminPanel(user);
+  const { items, p, pages } = pageOf(rows, page);
+  return {
+    text: `🏪 <b>ក្រុម (${rows.length})</b>\n\nជ្រើសរើសក្រុម:`,
+    parse_mode: 'HTML',
+    reply_markup: {
+      inline_keyboard: [
+        ...items.map((r) => [groupButton(r)]),
+        ...pagerRow(p, pages, (n) => `ADMIN_P_${n}`),
+        [btn('⬅️ ត្រឡប់ក្រោយ', 'ADMIN_HOME'), btn('🔄', `ADMIN_P_${p}`)],
+      ],
+    },
+  };
 }
 
 /** Only the expired and ending-soon groups, paged. */

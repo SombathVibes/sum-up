@@ -136,4 +136,21 @@ await runBankAuto();
 assert.equal(posts(), 2);
 await bankAuto({ groupId: -3, on: false }, as(BOSS));
 assert.deepEqual([(await g3()).bankAutoBy, (await g3()).bankAutoTime], [0, '20:00']);
+// The private panel: a short menu, with the groups a tap away, paged.
+for (let i = 4; i <= 13; i++) await upsertGroup(-i, `G-${String(i).padStart(2, '0')}`);
+const press = async (id, data) => {
+  sent.length = 0;
+  await onCallback({ id: '1', from: { id, first_name: 'A' }, data, message: { message_id: 9, chat: { id, type: 'private' } } });
+  return sent.at(-1)?.reply_markup.inline_keyboard.map((r) => r.map((b) => b.callback_data ?? null)) ?? null;
+};
+const home = await press(BOSS, 'ADMIN_HOME');
+assert.ok(home.some((r) => r[0] === 'ADMIN_P_0') && !home.flat().some((d) => d?.startsWith('GROUP_')));
+const list = await press(BOSS, 'ADMIN_P_0');
+assert.equal(list.filter((r) => r[0]?.startsWith('GROUP_')).length, 10);
+assert.deepEqual([list.at(-2)[2], list.at(-1)], ['ADMIN_P_1', ['ADMIN_HOME', 'ADMIN_P_0']]);
+assert.equal((await press(BOSS, 'ADMIN_P_1')).filter((r) => r[0]?.startsWith('GROUP_')).length, 3);
+assert.ok((await press(BOSS, 'GROUP_-4')).flat().includes('@-4:ADMIN_P_0')); // back to the list
+assert.deepEqual(await press(BOSS, '@-4:ADMIN_P_0'), list);
+assert.deepEqual((await press(555, 'ADMIN_HOME'))[0], ['GROUP_-3']); // one group: right on the menu
+assert.equal(await press(123456, 'ADMIN_P_0'), null); // not an admin
 console.log('BANK AUTO OK');
