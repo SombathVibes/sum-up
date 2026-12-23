@@ -1,6 +1,6 @@
 // ⚙️ A group's sync tab (managers), as the bot's /sync: read its payments again
 // for today, this week, this month or the whole year; and for super admins the
-// 📤 bank report the bot posts in the group at 21:00.
+// 📤 bank report the bot posts in the group every day, and its time.
 
 import { useState } from 'react';
 import { call } from '../api.js';
@@ -10,32 +10,46 @@ import { Switch } from './Logins.jsx';
 const WHAT = [['today', '📅 ថ្ងៃនេះ'], ['week', '📆 សប្ដាហ៍នេះ'], ['month', '🗓 ខែនេះ'], ['year', '📚 ឆ្នាំនេះ']];
 
 function BankAuto({ group, onChanged }) {
-  const [on, setOn] = useState(group.bankAuto);
+  const [saved, setSaved] = useState({ on: group.bankAuto, time: group.bankAutoTime });
+  const [time, setTime] = useState(group.bankAutoTime);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
-  const change = (next) => {
+  // The switch saves at once (with the time shown); a new time alone has its own 💾.
+  const save = (on) => {
     if (busy) return;
     setBusy(true);
     setNote(null);
-    call('bankAuto', { groupId: group.tgId, on: next })
+    call('bankAuto', { groupId: group.tgId, on, time })
       .then((r) => {
-        setOn(r.bankAuto);
-        setNote(r.bankAuto ? `✅ បានបើក — ចាប់ផ្ដើម${r.startsToday ? 'ថ្ងៃនេះ' : 'ថ្ងៃស្អែក'} ម៉ោង 9:00 យប់` : '✅ បានបិទ');
+        setSaved({ on: r.bankAuto, time: r.bankAutoTime });
+        setTime(r.bankAutoTime);
+        if (r.bankAuto) setNote(`✅ បានរក្សាទុក — ផ្ញើលើកក្រោយ ${r.startsToday ? 'ថ្ងៃនេះ' : 'ថ្ងៃស្អែក'} ម៉ោង ${r.bankAutoTime}`);
+        else setNote(saved.on ? '✅ បានបិទ' : '✅ បានរក្សាទុកម៉ោង');
         onChanged();
       })
       .catch((e) => setNote(`⚠️ ${e.message}`))
       .finally(() => setBusy(false));
   };
   return (
-    <section className="card">
+    <section className="card autosend">
       <div className="row">
         <div className="grow">
-          <strong>📤 របាយការណ៍ធនាគារ ម៉ោង 9 យប់</strong>
-          <div className={`small ${on ? 'ok' : 'muted'}`}>{on ? '✅ បើក · រៀងរាល់ថ្ងៃ' : '⏸ បិទ'}</div>
+          <strong>📤 របាយការណ៍ធនាគារប្រចាំថ្ងៃ</strong>
+          <div className={`small ${saved.on ? 'ok' : 'muted'}`}>{saved.on ? `✅ បើក · ⏰ ${saved.time} រៀងរាល់ថ្ងៃ` : '⏸ បិទ'}</div>
         </div>
-        <Switch on={on} onChange={change} label="របាយការណ៍ធនាគារ ម៉ោង 9 យប់" />
+        <Switch on={saved.on} onChange={save} label="របាយការណ៍ធនាគារប្រចាំថ្ងៃ" />
       </div>
-      <p className="muted small">bot ផ្ញើរបាយការណ៍ធនាគារថ្ងៃនេះ ចូលក្រុមនេះដោយស្វ័យប្រវត្តិ រៀងរាល់ថ្ងៃ ម៉ោង 9:00 យប់ (ភ្នំពេញ)។</p>
+      <p className="muted small">តាមម៉ោងនេះ bot ផ្ញើរបាយការណ៍ធនាគារថ្ងៃនេះ ចូលក្រុមនេះដោយស្វ័យប្រវត្តិ។</p>
+      <div className="row">
+        <span className="small grow">⏰ ម៉ោង <span className="muted">(ភ្នំពេញ)</span></span>
+        <input className="field time" type="time" aria-label="ម៉ោងផ្ញើ" value={time} disabled={busy} onChange={(e) => { if (e.target.value) { setTime(e.target.value); setNote(null); } }} />
+      </div>
+      {time !== saved.time && (
+        <div className="row">
+          <button className="icon" disabled={busy} onClick={() => setTime(saved.time)}>បោះបង់</button>
+          <button className="btn grow" disabled={busy} onClick={() => save(saved.on)}>{busy ? 'កំពុងរក្សាទុក…' : '💾 រក្សាទុកម៉ោង'}</button>
+        </div>
+      )}
       {note && <p className="small">{note}</p>}
     </section>
   );

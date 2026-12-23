@@ -1,11 +1,12 @@
-// 📤 The bank report by itself: at 21:00 the bot posts today's 📋 report into
-// each group a super admin switched it on for (/sync → 📤; off by default).
+// 📤 The bank report by itself: every day at the group's time (21:00 unless
+// changed in the Mini App) the bot posts today's 📋 report into each group a
+// super admin switched it on for (/sync → 📤 or the Mini App; off by default).
 // Payments are caught up through the sync helper first. One group failing
 // doesn't stop the others; what failed goes privately to whoever switched it on.
 // (The lottery report has its own auto-send: lib/autosend.js.)
 
 import { api, db } from 'sdk';
-import { and, eq, gt, ne, or } from 'sdk/db';
+import { and, eq, gt, lte, ne, or } from 'sdk/db';
 import { groups } from '../schema.js';
 import { addDays, dayKey, dayRange, today } from './dates.js';
 import { nowHHMM } from './logins.js';
@@ -14,19 +15,24 @@ import { hasActiveSubscription, totalsByBot } from './store.js';
 import { syncNew } from './sync.js';
 import { sendScreen } from './telegram.js';
 
-export const BANK_AUTO_TIME = '21:00';
 // Groups per cron run (a Worker run has a limit on calls); the rest go a minute later.
 const PER_RUN = 5;
+const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+/** 'HH:MM', or null. */
+export const bankTime = (value) => (TIME.test(String(value)) ? String(value) : null);
 
 /**
- * Switches it on (by `userId`, who gets the failures) or off (0). Switched on
- * after 21:00 it starts tomorrow. Returns true when today's is still to come.
+ * Switches it on (by `userId`, who gets the failures) or off (0), at `time`
+ * ('HH:MM' Phnom Penh). The next report is always the next time the clock
+ * shows `time`: later today (even if today's already went at an earlier time),
+ * or tomorrow. Returns true when that's today.
  */
-export async function setBankAuto(groupId, userId) {
-  const late = nowHHMM() >= BANK_AUTO_TIME;
-  await db.update(groups).set({ bankAutoBy: userId, ...(userId && late ? { bankAutoDay: dayKey(today()) } : {}) })
+export async function setBankAuto(groupId, userId, time) {
+  const isToday = nowHHMM() < time;
+  await db.update(groups).set({ bankAutoBy: userId, bankAutoTime: time, bankAutoDay: isToday ? '' : dayKey(today()) })
     .where(eq(groups.id, groupId)).run();
-  return !late;
+  return isToday;
 }
 
 async function tell(userId, text) {
@@ -57,16 +63,15 @@ async function sendBankDay(group, day) {
 }
 
 /**
- * The cron: from 21:00, the groups not sent yet today. They're all marked
+ * The cron: the groups whose time has come and not sent yet today. They're all marked
  * before the first is sent, so an overlapping run never sends one twice.
  * Returns how many went.
  */
 export async function runBankAuto() {
-  if (nowHHMM() < BANK_AUTO_TIME) return 0;
   const day = today();
   const key = dayKey(day);
   const due = await db.select().from(groups)
-    .where(and(gt(groups.bankAutoBy, 0), ne(groups.bankAutoDay, key))).limit(PER_RUN).all();
+    .where(and(gt(groups.bankAutoBy, 0), ne(groups.bankAutoDay, key), lte(groups.bankAutoTime, nowHHMM()))).limit(PER_RUN).all();
   if (!due.length) return 0;
   await db.update(groups).set({ bankAutoDay: key }).where(or(...due.map((g) => eq(groups.id, g.id)))).run();
   let sent = 0;

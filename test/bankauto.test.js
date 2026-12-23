@@ -1,4 +1,4 @@
-// The 21:00 bank report (lib/bankauto.js) and its /sync switch, on an
+// The daily bank report (lib/bankauto.js) and its /sync switch, on an
 // in-memory database with a fake clock, Telegram and sync helper.
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
@@ -49,7 +49,7 @@ assert.equal(sent.length, 0);
 
 // Switched on before 21:00: not before the time, once at it, again the next day.
 at('2026-12-16', '20:00');
-assert.equal(await setBankAuto(g1.id, 77), true);
+assert.equal(await setBankAuto(g1.id, 77, '21:00'), true);
 at('2026-12-16', '20:59');
 assert.equal(await runBankAuto(), 0);
 at('2026-12-16', '21:00');
@@ -66,7 +66,7 @@ assert.equal(await runBankAuto(), 1);
 // Switched on after 21:00: from tomorrow.
 const g2 = await getGroup(-2);
 at('2026-12-17', '22:00');
-assert.equal(await setBankAuto(g2.id, 77), false);
+assert.equal(await setBankAuto(g2.id, 77, '21:00'), false);
 assert.equal(await runBankAuto(), 0);
 
 // The helper down: the report still goes, with a private warning. A refused group doesn't stop the other.
@@ -92,15 +92,15 @@ assert.equal((await getGroup(-3)).bankAutoBy, 0);
 sent.length = 0;
 await tap(BOSS);
 assert.equal((await getGroup(-3)).bankAutoBy, BOSS);
-assert.ok(sent.at(-1).text.includes('starting today') && JSON.stringify(sent.at(-1).reply_markup).includes('9PM: ON'));
+assert.ok(sent.at(-1).text.includes('starting today') && JSON.stringify(sent.at(-1).reply_markup).includes('21:00: ON'));
 await tap(BOSS);
 assert.equal((await getGroup(-3)).bankAutoBy, 0);
-assert.ok(JSON.stringify(sent.at(-1).reply_markup).includes('9PM: OFF'));
+assert.ok(JSON.stringify(sent.at(-1).reply_markup).includes('21:00: OFF'));
 // The Mini App's switch, sync and agent files: who may use them.
 const ep = async (name) => (await import(new URL(`tgcloud/endpoints/${name}.js`, root).href)).default;
 const as = (id) => ({ initData: { user: { id, first_name: 'A' } } });
 const [bankAuto, groupSync, agentSend] = await Promise.all(['bankAuto', 'groupSync', 'agentSend'].map(ep));
-assert.deepEqual(await bankAuto({ groupId: -3, on: true }, as(BOSS)), { groupId: -3, bankAuto: true, startsToday: true });
+assert.deepEqual(await bankAuto({ groupId: -3, on: true }, as(BOSS)), { groupId: -3, bankAuto: true, bankAutoTime: '21:00', startsToday: true });
 assert.equal((await getGroup(-3)).bankAutoBy, BOSS);
 await assert.rejects(bankAuto({ groupId: -3, on: false }, as(123456)), /super admins/);
 await assert.rejects(groupSync({ groupId: -3, what: 'today' }, as(123456)));
@@ -112,4 +112,28 @@ await db.insert(schema.admins).values({ userId: 555, name: 'V', addedBy: 0 }).ru
 await db.insert(schema.adminGroups).values({ userId: 555, groupId: (await getGroup(-3)).id, role: 'view' }).run();
 await assert.rejects(groupSync({ groupId: -3, what: 'today' }, as(555)));
 await assert.rejects(agentSend({ groupId: -3, agentId: 1, kind: 'excel', month: '2026-12' }, as(555)));
+// Another time: kept by the switch, sent at that time only, and the next one is
+// the next time the clock shows it (also when today's already went).
+const g3 = async () => getGroup(-3);
+const posts = () => sent.filter((m) => m.chat_id === -3).length;
+await assert.rejects(bankAuto({ groupId: -3, on: true, time: '25:00' }, as(BOSS)));
+assert.equal((await bankAuto({ groupId: -3, on: true, time: '18:30' }, as(BOSS))).startsToday, true);
+at('2026-12-19', '18:29');
+sent.length = 0;
+await runBankAuto();
+assert.equal(posts(), 0);
+at('2026-12-19', '18:30');
+await runBankAuto();
+await runBankAuto();
+assert.equal(posts(), 1);
+at('2026-12-19', '19:00');
+assert.equal((await bankAuto({ groupId: -3, on: true, time: '08:00' }, as(BOSS))).startsToday, false); // passed: tomorrow
+await runBankAuto();
+assert.equal(posts(), 1);
+assert.equal((await bankAuto({ groupId: -3, on: true, time: '20:00' }, as(BOSS))).startsToday, true); // later today: again today
+at('2026-12-19', '20:00');
+await runBankAuto();
+assert.equal(posts(), 2);
+await bankAuto({ groupId: -3, on: false }, as(BOSS));
+assert.deepEqual([(await g3()).bankAutoBy, (await g3()).bankAutoTime], [0, '20:00']);
 console.log('BANK AUTO OK');

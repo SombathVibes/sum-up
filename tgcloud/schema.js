@@ -17,9 +17,10 @@ export const groups = table('groups', {
   // The chat id before Telegram upgraded the group to a supergroup (0: never):
   // its history from before the upgrade stays under that id (lib/sync.js).
   prevTgId:      integer('prev_tg_id').notNull().default(0),
-  // 📤 The bank report posted at 21:00 (lib/bankauto.js): who switched it on
-  // (Telegram user id; 0: off) and the last day sent, so a day goes once.
+  // 📤 The bank report posted by itself (lib/bankauto.js): who switched it on
+  // (Telegram user id; 0: off), when ('HH:MM') and the last day sent, so a day goes once.
   bankAutoBy:    integer('bank_auto_by').notNull().default(0),
+  bankAutoTime:  text('bank_auto_time').notNull().default('21:00'),
   bankAutoDay:   text('bank_auto_day').notNull().default(''),
   // Telegram Stars subscription: '' (none), 'active', 'canceled' (runs to the
   // end of the paid period), or 'failed' (last renewal payment failed).

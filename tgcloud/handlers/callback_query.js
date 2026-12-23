@@ -589,12 +589,13 @@ async function handleSync(data, chat, show, admin, role) {
 
   if (data === 'BANKAUTO') {
     const by = group.bankAutoBy ? 0 : admin.id;
-    const today9 = await setBankAuto(group.id, by);
-    await logActivity(admin, 'group.bankauto', name, by ? 'ON · ⏰ 21:00' : 'OFF');
+    const time = group.bankAutoTime;
+    const startsToday = await setBankAuto(group.id, by, time);
+    await logActivity(admin, 'group.bankauto', name, by ? `ON · ⏰ ${time}` : 'OFF');
     const { reply_markup } = syncMenu({ ...group, bankAutoBy: by }, role === 'super');
     return show(by
-      ? `📤 "${name}": the bank report will be posted in the group every day at 9:00 PM, starting ${today9 ? 'today' : 'tomorrow'}.`
-      : `📤 "${name}": the 9:00 PM bank report is off.`, { reply_markup });
+      ? `📤 "${name}": the bank report will be posted in the group every day at ${time}, starting ${startsToday ? 'today' : 'tomorrow'}. The time can be changed in the Admin app.`
+      : `📤 "${name}": the daily bank report is off.`, { reply_markup });
   }
 
   if (data.startsWith('RENEW_')) {

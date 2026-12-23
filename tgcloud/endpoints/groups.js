@@ -45,7 +45,8 @@ export default async function (input, ctx) {
       name: group.name ?? String(group.tgId),
       role,
       lifetime: !!group.lifetime,
-      bankAuto: !!group.bankAutoBy, // 📤 the 21:00 bank report
+      bankAuto: !!group.bankAutoBy, // 📤 the daily bank report
+      bankAutoTime: group.bankAutoTime,
       lastSyncedAt: group.lastSyncedAt,
       status, // { kind, end, daysLeft } | { kind: 'lifetime' } | null (expired)
       last30: [...byDay.values()],
