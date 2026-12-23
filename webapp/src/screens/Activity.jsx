@@ -1,8 +1,8 @@
 // 📜 Who changed what (super admins, in ⚙️ Settings): the latest 200 changes.
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { call } from '../api.js';
-import Fold from './Fold.jsx';
+import { SkeletonCard } from '../components/Skeleton.jsx';
 
 const LABEL = {
   'login.add': '🔑 បន្ថែម Login',
@@ -34,14 +34,14 @@ export default function Activity() {
   const [items, setItems] = useState(null);
   const [error, setError] = useState(null);
   const [q, setQ] = useState('');
-  // Loaded when opened, not with the page.
-  const load = () => { if (!items) call('activity').then((r) => setItems(r.items), setError); };
+  useEffect(() => { call('activity').then((r) => setItems(r.items), setError); }, []);
   const f = q.trim().toLowerCase();
   const shown = (items ?? []).filter((x) => !f || `${x.who} ${x.target} ${x.detail} ${LABEL[x.action] ?? x.action}`.toLowerCase().includes(f));
   return (
-    <Fold title="📜 សកម្មភាព" summary="អ្នកណាកែអ្វី ពេលណា (៩០ ថ្ងៃចុងក្រោយ)" onOpen={load}>
+    <section className="card">
+      <p className="muted small">អ្នកណាកែអ្វី ពេលណា (៩០ ថ្ងៃចុងក្រោយ)</p>
       {error && <p className="error small">{error.message}</p>}
-      {!items && !error && <p className="muted small">កំពុងផ្ទុក…</p>}
+      {!items && !error && <SkeletonCard lines={4} />}
       {items && (
         <>
           <input className="field" placeholder="🔍 ស្វែងរក…" value={q} onChange={(e) => setQ(e.target.value)} />
@@ -57,6 +57,6 @@ export default function Activity() {
           </div>
         </>
       )}
-    </Fold>
+    </section>
   );
 }

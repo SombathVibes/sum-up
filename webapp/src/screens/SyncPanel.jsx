@@ -1,20 +1,21 @@
-// ⚙️ A group's sync tab (managers), as the bot's /sync: read its payments again
-// for today, this week, this month or the whole year; and for super admins the
-// 📤 bank report the bot posts in the group every day, and its time.
+// Three of a group's settings pages (GroupSettings.jsx): 🔄 read its payments
+// again (today, this week, this month, the year), 📤 the daily bank report and
+// its time, and 🚪 the bot leaving the group.
 
 import { useState } from 'react';
 import { call } from '../api.js';
 import { dateOf, timeOf, todayKey } from '../format.js';
+import { ask, useUnsaved } from '../nav.js';
 import { Switch } from './Logins.jsx';
 
-const tg = window.Telegram?.WebApp;
 const WHAT = [['today', '📅 ថ្ងៃនេះ'], ['week', '📆 សប្ដាហ៍នេះ'], ['month', '🗓 ខែនេះ'], ['year', '📚 ឆ្នាំនេះ']];
 
-function BankAuto({ group, onChanged }) {
+export function BankAuto({ group, onChanged }) {
   const [saved, setSaved] = useState({ on: group.bankAuto, time: group.bankAutoTime });
   const [time, setTime] = useState(group.bankAutoTime);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
+  useUnsaved(time !== saved.time);
   // The switch saves at once (with the time shown); a new time alone has its own 💾.
   const save = (on) => {
     if (busy) return;
@@ -57,7 +58,7 @@ function BankAuto({ group, onChanged }) {
 }
 
 /** 🚪 The bot leaves the group, which then disappears from the list (nothing is deleted). */
-function Leave({ group, onLeft }) {
+export function Leave({ group, onLeft }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const leave = () => {
@@ -67,8 +68,7 @@ function Leave({ group, onLeft }) {
       call('groupLeave', { groupId: group.tgId }).then(onLeft, (e) => { setError(e.message); setBusy(false); });
     };
     const text = `ឱ្យ bot ចាកចេញពី "${group.name}"? ក្រុមនេះនឹងមិនបង្ហាញទៀតទេ។ ទិន្នន័យមិនលុបទេ។${group.starsRenewing ? ' ⚠️ ការបង់ Telegram Stars ដោយស្វ័យប្រវត្តិមិនឈប់ទេ — អ្នកបង់ត្រូវបិទវាដោយខ្លួនឯង។' : ''}`;
-    if (tg?.initData && tg.showConfirm) tg.showConfirm(text, (ok) => ok && go());
-    else if (window.confirm(text)) go();
+    ask(text, go);
   };
   return (
     <section className="card">
@@ -80,7 +80,7 @@ function Leave({ group, onLeft }) {
   );
 }
 
-export default function SyncPanel({ group, onChanged, onLeft }) {
+export function SyncCard({ group, onChanged }) {
   const [busy, setBusy] = useState(null); // which button is running
   const [note, setNote] = useState(null);
   const [last, setLast] = useState(group.lastSyncedAt);
@@ -111,7 +111,6 @@ export default function SyncPanel({ group, onChanged, onLeft }) {
   };
 
   return (
-    <main className="content">
       <section className="card">
         <strong>🔄 Sync ប្រតិបត្តិការ</strong>
         <div className="muted small">{last ? `ចុងក្រោយ: ${dateOf(last)} ${timeOf(last)}` : 'មិនទាន់ធ្លាប់ Sync'}</div>
@@ -121,8 +120,5 @@ export default function SyncPanel({ group, onChanged, onLeft }) {
         </div>
         {note && <p className="small">{note}</p>}
       </section>
-      {group.role === 'super' && <BankAuto group={group} onChanged={onChanged} />}
-      {group.role === 'super' && <Leave group={group} onLeft={onLeft} />}
-    </main>
   );
 }

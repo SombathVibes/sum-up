@@ -202,7 +202,7 @@ export const agentDailyTotals = table('agent_daily_totals', {
   uniq: uniqueIndex('agent_daily_totals_code_day_uniq').on(t.agentCode, t.day),
 }));
 
-// 📤 Auto-send per group (Mini App: the group's 📥 ឆ្នោត tab): at `time` each
+// 📤 Auto-send per group (Mini App: the group's ⚙️ settings): at `time` each
 // day (Phnom Penh) the bot posts today's report for the picked agents into
 // the group — the 🖼 album and/or the month's 📊 Excel — and, when
 // alertAmount is set, warns whoever set it (privately) once a day if the

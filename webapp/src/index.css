@@ -57,7 +57,7 @@ button.card { cursor: pointer; }
 .btn.small { padding: 6px 10px; font-size: 13px; }
 .btn.wide { width: 100%; }
 .btn:disabled { opacity: .5; }
-.icon { padding: 6px 10px; border: 0; border-radius: 10px; background: var(--bg2); cursor: pointer; }
+.icon { min-height: 40px; padding: 6px 12px; border: 0; border-radius: 10px; background: var(--bg2); cursor: pointer; }
 
 .segmented { display: flex; gap: 4px; margin: 10px 16px 0; padding: 3px; border-radius: 10px; background: color-mix(in srgb, var(--muted) 18%, transparent); }
 .segmented.small { margin: 0; }
@@ -133,14 +133,6 @@ details summary { cursor: pointer; padding: 4px 0; }
 .links { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; background: var(--bg); }
 .link-row { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid color-mix(in srgb, var(--muted) 20%, transparent); }
 .link-row .field { background: var(--bg2); min-width: 0; }
-/* Cards that fold (Fold.jsx) */
-.card.fold { display: block; }
-.card.fold > summary { list-style: none; cursor: pointer; display: flex; flex-direction: column; gap: 2px; padding-right: 22px; position: relative; }
-.card.fold > summary::-webkit-details-marker { display: none; }
-.card.fold > summary::after { content: '▾'; position: absolute; right: 0; top: 2px; color: var(--muted); transition: transform 0.15s; }
-.card.fold[open] > summary::after { transform: rotate(180deg); }
-.fold-body { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-
 /* 🎰 lottery card on the group report */
 .bad { color: var(--bad); }
 .lottery .totals .up, .lottery .totals .down { display: block; }
@@ -205,3 +197,36 @@ strong.skt, div.skt { display: block; width: fit-content; }
 .autosend .row .field { min-width: 0; flex: 1; }
 .autosend .row .field.time { flex: none; }
 .autosend .row .btn.small { flex: none; min-width: 104px; white-space: nowrap; }
+
+/* Settings lists (components/Rows.jsx) */
+.rows-title { margin: 6px 4px 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.rows { overflow: hidden; border-radius: 12px; background: var(--bg); }
+.rows-item { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 10px 12px; border: 0; background: none; text-align: left; cursor: pointer; }
+.rows-item + .rows-item { border-top: 1px solid color-mix(in srgb, var(--muted) 18%, transparent); }
+.rows-item:active { background: var(--bg2); }
+.rows-item:disabled { opacity: .55; cursor: default; }
+.rows-icon { flex: none; width: 26px; font-size: 20px; text-align: center; }
+.rows-name { display: block; }
+.rows-status { display: block; overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
+.rows-status.warn { color: var(--warn); }
+.rows-item.danger .rows-name { color: var(--bad); }
+.page-head { display: flex; align-items: center; gap: 10px; font-size: 17px; }
+.page-head .icon { background: var(--bg); }
+
+/* Picking a member (components/MemberPicker.jsx) */
+.picker { flex: 1; min-width: 0; }
+.picker-field { display: flex; align-items: center; gap: 8px; min-height: 44px; text-align: left; cursor: pointer; }
+.picker-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.picker-items { max-height: 320px; overflow-y: auto; }
+.picker-item { display: flex; flex-direction: column; width: 100%; min-height: 44px; padding: 6px 8px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
+.picker-item.on { background: color-mix(in srgb, var(--accent) 15%, transparent); }
+.row.top { align-items: flex-start; }
+
+/* Fingers, not mouse pointers; 16px keeps iPhones from zooming into a field */
+.btn { min-height: 44px; }
+.btn.small, .chip, .segmented button { min-height: 40px; }
+input, select, textarea { font-size: 16px; }
+.banner { margin: 0; padding: 8px 16px; background: var(--bg); }
+/* Above the tab bar, where there is one */
+.savebar { z-index: 1; }
+.app:has(.tabs) .savebar { bottom: 62px; }

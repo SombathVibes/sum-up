@@ -1,7 +1,7 @@
 // 📤 Auto-send: at a group's chosen time each day the bot posts today's report
 // for the agents picked for it — the 🖼 album (day sheet + member report) and/or
 // the month's 📊 Excel — into the group (the cron, every minute: runAutoSends).
-// Set in the Mini App (the group's 📥 ឆ្នោត tab) by a super admin or a manager
+// Set in the Mini App (the group's ⚙️ settings) by a super admin or a manager
 // of the group with their own login. Each group, and each agent in it, is
 // sent on its own: one failing doesn't stop the others, and what failed goes
 // to whoever set it up, privately.

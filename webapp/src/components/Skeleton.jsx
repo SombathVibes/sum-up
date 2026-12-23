@@ -52,7 +52,7 @@ export function GroupReportSkeleton() {
       <section className="card skeleton" {...busy}>
         <strong>ធនាគារ</strong>
         <table className="table">
-          <thead><tr><th>Bank</th><th>Ops</th><th>KHR</th><th>USD</th></tr></thead>
+          <thead><tr><th>ធនាគារ</th><th>ចំនួន</th><th>រៀល</th><th>ដុល្លារ</th></tr></thead>
           <tbody><tr><td><Skt>ABA</Skt></td><td><Skt>00</Skt></td><td><Skt>៛000,000</Skt></td><td><Skt>$0</Skt></td></tr></tbody>
         </table>
       </section>

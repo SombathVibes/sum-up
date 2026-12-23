@@ -3,9 +3,9 @@
 
 import { useEffect, useState } from 'react';
 import { call } from '../api.js';
+import { ask } from '../nav.js';
 import { accessBadge, amount, dateOf, money } from '../format.js';
 
-const tg = window.Telegram?.WebApp;
 const MONTHS = [1, 3, 6, 12];
 
 export default function Billing({ groups, onOpen }) {
@@ -48,8 +48,7 @@ export function BillingPanel({ group, onChanged }) {
       .then(() => { setLifetime(on); setDone(on ? '♾️ បានបើកសិទ្ធិអចិន្ត្រៃយ៍' : '✅ ត្រឡប់ទៅការជាវធម្មតា'); onChanged(); })
       .catch((e) => setDone(`⚠️ ${e.message}`));
     const text = on ? `ផ្តល់សិទ្ធិអចិន្ត្រៃយ៍ដល់ "${group.name}"? មិនផុតកំណត់ និងលាក់ប៊ូតុងជាវ។` : `ដកសិទ្ធិអចិន្ត្រៃយ៍ពី "${group.name}"?`;
-    if (tg?.showConfirm) tg.showConfirm(text, (ok) => ok && go());
-    else if (window.confirm(text)) go();
+    ask(text, go);
   };
 
   const load = () => call('groupHistory', { groupId: group.tgId }).then((r) => setHistory(r.periods), setError);
@@ -60,8 +59,7 @@ export function BillingPanel({ group, onChanged }) {
       .then((r) => { setDone(`✅ បានកត់ត្រា ${months} ខែ · ${amount(r.price, r.currency === 'USD' ? 'USD' : 'KHR')} · ដល់ ${dateOf(r.end)}`); load(); onChanged(); })
       .catch((e) => setDone(`⚠️ ${e.message}`));
     const text = `កត់ត្រាការបង់ប្រាក់ ${months} ខែ សម្រាប់ "${group.name}"?`;
-    if (tg?.showConfirm) tg.showConfirm(text, (ok) => ok && go());
-    else if (window.confirm(text)) go();
+    ask(text, go);
   };
 
   return (

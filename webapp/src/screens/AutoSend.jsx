@@ -1,10 +1,11 @@
-// 📤 A group's auto-send (in its 📥 ឆ្នោត tab): at the chosen time each day the
+// 📤 A group's auto-send (one of its settings pages): at the chosen time each day the
 // bot posts today's 🖼 album and/or the month's 📊 Excel for the picked agents
 // into the group; ⚠️ optionally, a private alert to whoever saved this when
 // the group's member's day passes ± an amount.
 
 import { useState } from 'react';
 import { call } from '../api.js';
+import { useUnsaved } from '../nav.js';
 import { Switch, kh } from './Logins.jsx';
 
 const ERRORS = {
@@ -22,6 +23,7 @@ export default function AutoSend({ group, initial, agents }) {
   const set = (patch) => { setForm({ ...form, ...patch }); setNote(null); };
   const toggleAgent = (id) => set({ agentIds: form.agentIds.includes(id) ? form.agentIds.filter((x) => x !== id) : [...form.agentIds, id] });
   const dirty = JSON.stringify(form) !== JSON.stringify(saved);
+  useUnsaved(dirty);
   const save = () => {
     setBusy(true);
     call('autoSendSave', { groupId: group.tgId, autoSend: { ...form, alertAmount: Number(String(form.alertAmount).replace(/[^\d]/g, '')) || 0 } })

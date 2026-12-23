@@ -1,15 +1,14 @@
-// One group: a report for any date range (totals, change, the lottery
+// One group: 📊 its report for any date range (totals, change, the lottery
 // totals when that's on, chart, banks, searchable payments, CSV to chat) and
-// its billing (history, renew).
+// ⚙️ its settings (GroupSettings.jsx).
 
 import { useCallback, useEffect, useState } from 'react';
 import { call } from '../api.js';
 import BarChart from '../components/BarChart.jsx';
 import { accessBadge, addDays, amount, change, dateOf, monthBounds, timeOf, todayKey } from '../format.js';
-import { BillingPanel } from './Billing.jsx';
-import DailyPanel from './Daily.jsx';
+import { leave, useBack } from '../nav.js';
+import GroupSettings, { PAGES } from './GroupSettings.jsx';
 import LotteryCard from './LotteryCard.jsx';
-import SyncPanel from './SyncPanel.jsx';
 import { GroupReportSkeleton } from '../components/Skeleton.jsx';
 
 const tg = window.Telegram?.WebApp;
@@ -31,8 +30,9 @@ function Change({ cur, prev, currency }) {
   return <span className={c.startsWith('-') ? 'down' : 'up'}>{currency === 'USD' ? '$' : '៛'} {c}</span>;
 }
 
-export default function Group({ group, startView, onClose, onChanged }) {
-  const [view, setView] = useState(startView);
+export default function Group({ group, startPage = null, onClose, onChanged, onLogins }) {
+  const [view, setView] = useState(startPage ? 'settings' : 'report');
+  const [page, setPage] = useState(startPage); // a settings page, or null: their list
   const [range, setRange] = useState(presets()[2][1]);
   const [report, setReport] = useState(null);
   const [currency, setCurrency] = useState('KHR');
@@ -45,26 +45,32 @@ export default function Group({ group, startView, onClose, onChanged }) {
     call('groupReport', { groupId: group.tgId, ...range }).then(setReport, setError);
   }, [group.tgId, range, synced]);
 
+  // ← closes the settings page, then the group (a page opened from outside goes straight back).
+  const back = () => (page && page !== startPage ? setPage(null) : onClose());
+  useBack(true, back);
+  useEffect(() => { window.scrollTo(0, 0); }, [view, page]);
+
   const badge = accessBadge(group.status);
   return (
     <div className="app">
       <header className="header">
-        <button className="icon" onClick={onClose} aria-label="Back">←</button>
+        <button className="icon" onClick={() => leave(back)} aria-label="ត្រឡប់ក្រោយ">←</button>
         <div className="grow">
-          <div className="title">🏪 {group.name}</div>
-          <span className={`badge ${badge.tone}`}>{badge.text}</span>
+          <div className="title name">{page ? PAGES[page] : `🏪 ${group.name}`}</div>
+          {page ? <div className="muted small name">🏪 {group.name}</div> : <span className={`badge ${badge.tone}`}>{badge.text}</span>}
         </div>
       </header>
-      <div className="segmented">
-        <button className={view === 'report' ? 'on' : ''} onClick={() => setView('report')}>📊 របាយការណ៍</button>
-        <button className={view === 'billing' ? 'on' : ''} onClick={() => setView('billing')}>⭐ ការជាវ</button>
-        {(group.role === 'super' || group.role === 'manage') && <button className={view === 'daily' ? 'on' : ''} onClick={() => setView('daily')}>📥 ឆ្នោត</button>}
-        {(group.role === 'super' || group.role === 'manage') && <button className={view === 'sync' ? 'on' : ''} onClick={() => setView('sync')}>⚙️ Sync</button>}
-      </div>
+      {!page && (
+        <div className="segmented">
+          <button className={view === 'report' ? 'on' : ''} onClick={() => setView('report')}>📊 របាយការណ៍</button>
+          <button className={view === 'settings' ? 'on' : ''} onClick={() => setView('settings')}>⚙️ ការកំណត់</button>
+        </div>
+      )}
 
-      {view === 'sync' && <SyncPanel group={group} onChanged={() => { setSynced((n) => n + 1); onChanged(); }} onLeft={() => { onChanged(); onClose(); }} />}
-      {view === 'daily' && <DailyPanel group={group} />}
-      {view === 'billing' && <BillingPanel group={group} onChanged={onChanged} />}
+      {view === 'settings' && (
+        <GroupSettings group={group} page={page} onPage={setPage} onLogins={onLogins}
+          onChanged={() => { setSynced((n) => n + 1); onChanged(); }} onLeft={() => { onChanged(); onClose(); }} />
+      )}
       {view === 'report' && (
         <main className="content">
           <div className="chips">
@@ -106,7 +112,7 @@ export default function Group({ group, startView, onClose, onChanged }) {
                 <section className="card">
                   <strong>ធនាគារ</strong>
                   <table className="table">
-                    <thead><tr><th>Bank</th><th>Ops</th><th>KHR</th><th>USD</th></tr></thead>
+                    <thead><tr><th>ធនាគារ</th><th>ចំនួន</th><th>រៀល</th><th>ដុល្លារ</th></tr></thead>
                     <tbody>{report.banks.map((b) => <tr key={b.name}><td>{b.name}</td><td>{b.ops}</td><td>{amount(b.KHR, 'KHR')}</td><td>{amount(b.USD, 'USD')}</td></tr>)}</tbody>
                   </table>
                 </section>

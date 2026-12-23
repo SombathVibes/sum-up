@@ -1,9 +1,11 @@
-// ☁️ A group's Google Drive (in its 📥 ឆ្នោត tab): every 📊 Excel this group makes
+// ☁️ A group's Google Drive (one of its settings pages): every 📊 Excel this group makes
 // (🔘 Excel taps and 📤 auto-send) is also saved to a folder in a Google Drive.
 // "🔗 ភ្ជាប់ Google Drive" opens Google's sign-in; back here, it refreshes.
 
 import { useEffect, useState } from 'react';
 import { call } from '../api.js';
+import { SkeletonCard } from '../components/Skeleton.jsx';
+import { ask, useUnsaved } from '../nav.js';
 import { Switch } from './Logins.jsx';
 
 const tg = window.Telegram?.WebApp;
@@ -26,9 +28,10 @@ export default function GDrive({ group }) {
     return () => document.removeEventListener('visibilitychange', back);
   }, [group.tgId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!data || !form) return null;
+  const dirty = !!data && JSON.stringify(form) !== JSON.stringify(data.config);
+  useUnsaved(dirty);
+  if (!data || !form) return note ? <p className="error">{note}</p> : <SkeletonCard lines={3} />;
   const set = (patch) => { setForm({ ...form, ...patch }); setNote(null); };
-  const dirty = JSON.stringify(form) !== JSON.stringify(data.config);
   const account = data.accounts.find((a) => a.id === data.config.accountId);
 
   const connect = () => {
@@ -45,11 +48,10 @@ export default function GDrive({ group }) {
       .catch((e) => setNote(`⚠️ ${ERRORS[e.parameters?.field] ?? e.message}`))
       .finally(() => setBusy(''));
   };
-  const remove = (a) => {
-    if (!window.confirm(`ផ្ដាច់ Google Drive ${a.email || a.name}? ក្រុមដែលប្រើវានឹងឈប់ផ្ញើ។`)) return;
+  const remove = (a) => ask(`ផ្ដាច់ Google Drive ${a.email || a.name}? ក្រុមដែលប្រើវានឹងឈប់ផ្ញើ។`, () => {
     setBusy('remove');
     call('gdriveRemove', { accountId: a.id }).then(load).catch((e) => setNote(`⚠️ ${e.message}`)).finally(() => setBusy(''));
-  };
+  });
 
   const summary = data.config.enabled && account ? `✅ ${account.email || account.name} · 📁 ${data.config.folder}` : '⏸ បិទ';
   return (

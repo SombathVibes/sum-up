@@ -1,5 +1,5 @@
 // 📊 / 🖼 One agent's month Excel or day images, sent to the admin's private
-// chat with the bot (in the group's 📥 ឆ្នោត tab).
+// chat with the bot (one of its settings pages).
 
 import { useState } from 'react';
 import { call } from '../api.js';
@@ -13,7 +13,7 @@ export default function AgentFiles({ group, agents }) {
   const [day, setDay] = useState(today);
   const [busy, setBusy] = useState(null);
   const [note, setNote] = useState(null);
-  if (!agents.length) return null;
+  if (!agents.length) return <section className="card"><p className="muted small">មិនទាន់មានបញ្ជីភ្នាក់ងារ — ចុច «🔄 ពិនិត្យ» នៅ 🔑 Login។</p></section>;
 
   const send = (kind) => {
     setBusy(kind);

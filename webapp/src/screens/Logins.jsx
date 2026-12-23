@@ -2,12 +2,13 @@
 // URL (the base; the bot's routes are fixed), username, password, Basic
 // value, extra headers, whether to fetch 📤 សាង, and its own run times. A run
 // saves everyone's by-draw report, each followed member's, and every member's
-// totals. Groups then pick a login and one member under it (📥 ឆ្នោត tab).
+// totals. Groups then pick a login and one member under it (⚙️ → 🎰 ឆ្នោត).
 
 import { useEffect, useState } from 'react';
 import { call } from '../api.js';
-import Fold from './Fold.jsx';
+import MemberPicker, { suggest } from '../components/MemberPicker.jsx';
 import { SkeletonCard } from '../components/Skeleton.jsx';
+import { ask, leave, useUnsaved } from '../nav.js';
 
 const KH_DIGITS = '០១២៣៤៥៦៧៨៩';
 export const kh = (n) => String(n).replace(/\d/g, (d) => KH_DIGITS[d]);
@@ -131,11 +132,14 @@ const apiOf = (p) => ({ baseUrl: p?.baseUrl ?? '', basicAuth: p?.basicAuth ?? ''
 
 /** Add or edit one login: 🌐 a platform, username and password; the rest under ⚙️. */
 function LoginForm({ login, platforms = [], onSaved, onCancel, onDeleted }) {
-  const [form, setForm] = useState(() => ({ ...NEW, ...(login ? {} : apiOf(platforms[0])), ...login, password: '' }));
+  const [start] = useState(() => ({ ...NEW, ...(login ? {} : apiOf(platforms[0])), ...login, password: '' }));
+  const [form, setForm] = useState(start);
   const [showPw, setShowPw] = useState(false);
-  const [more, setMore] = useState(false);
+  // Without a platform to pick, the API URL has to be typed: show where.
+  const [more, setMore] = useState(!login && !platforms.length);
   const [busy, setBusy] = useState(null);
   const [error, setError] = useState(null);
+  useUnsaved(JSON.stringify(form) !== JSON.stringify(start));
   const set = (patch) => { setForm({ ...form, ...patch }); setError(null); };
   const save = () => {
     setBusy('save');
@@ -144,11 +148,10 @@ function LoginForm({ login, platforms = [], onSaved, onCancel, onDeleted }) {
       .catch((e) => { setError(FIELD_ERRORS[e.parameters?.field] ?? e.message); if (['baseUrl', 'basicAuth', 'headers', 'times'].includes(e.parameters?.field)) setMore(true); })
       .finally(() => setBusy(null));
   };
-  const remove = () => {
-    if (!window.confirm(`លុប Login ${login.username}? ក្រុមដែលប្រើវានឹងត្រូវបិទ។`)) return;
+  const remove = () => ask(`លុប Login ${login.username}? ក្រុមដែលប្រើវានឹងត្រូវបិទ។`, () => {
     setBusy('delete');
     call('loginDelete', { id: login.id }).then((r) => onDeleted(r.logins), (e) => setError(e.message)).finally(() => setBusy(null));
-  };
+  });
   const platform = platforms.find((p) => p.baseUrl === form.baseUrl && (p.basicAuth ?? '') === (form.basicAuth ?? ''));
   const summary = [`⏰ ${form.times.length === 1 ? form.times[0] : `${kh(form.times.length)} ដង/ថ្ងៃ`}`, form.sendReport ? '📤 សាង' : null, form.enabled ? null : '⏸ ផ្អាក', platform ? null : host(form.baseUrl) || '⚠️ គ្មាន API URL'].filter(Boolean).join(' · ');
   return (
@@ -174,7 +177,7 @@ function LoginForm({ login, platforms = [], onSaved, onCancel, onDeleted }) {
         <div className="row">
           <input className="field roomy grow" type={showPw ? 'text' : 'password'} autoComplete="new-password" autoCapitalize="off" autoCorrect="off" spellCheck={false}
             placeholder={login?.hasPassword ? 'ទុកទទេ ដើម្បីប្រើដដែល' : ''} value={form.password} onChange={(e) => set({ password: e.target.value })} />
-          <button type="button" className="icon" onClick={() => setShowPw(!showPw)} aria-label={showPw ? 'Hide password' : 'Show password'}>{showPw ? '🙈' : '👁'}</button>
+          <button type="button" className="icon" onClick={() => setShowPw(!showPw)} aria-label={showPw ? 'លាក់ Password' : 'បង្ហាញ Password'}>{showPw ? '🙈' : '👁'}</button>
         </div>
       </label>
 
@@ -201,7 +204,7 @@ function LoginForm({ login, platforms = [], onSaved, onCancel, onDeleted }) {
           <div className="row">
             <div className="grow">
               <div className="small">📤 ទាញ សាង ផងដែរ</div>
-              <div className="muted small">isSend=true · បង្ហាញខាងក្រោមរបាយការណ៍</div>
+              <div className="muted small">បង្ហាញខាងក្រោមរបាយការណ៍</div>
             </div>
             <Switch on={form.sendReport} onChange={(sendReport) => set({ sendReport })} label="សាង" />
           </div>
@@ -229,30 +232,38 @@ function LoginForm({ login, platforms = [], onSaved, onCancel, onDeleted }) {
 }
 
 /** 🌐 The platforms new logins pick from (super admins): name, API URL, Basic, headers. */
-function PlatformsForm({ platforms, onSaved }) {
+export function PlatformsForm({ platforms, onSaved }) {
   const [list, setList] = useState(platforms.length ? platforms : [{ name: '', baseUrl: '', basicAuth: '', headers: NEW.headers }]);
+  const [saved, setSaved] = useState(list);
+  useUnsaved(JSON.stringify(list) !== JSON.stringify(saved));
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState(null);
   const change = (i, patch) => { setList(list.map((p, j) => (j === i ? { ...p, ...patch } : p))); setNote(null); };
   const save = () => {
     setBusy(true);
     call('loginDefaults', { platforms: list })
-      .then((r) => { setList(r.platforms); onSaved(r.platforms); setNote('✅ បានរក្សាទុក'); })
+      .then((r) => { setList(r.platforms); setSaved(r.platforms); onSaved(r.platforms); setNote('✅ បានរក្សាទុក'); })
       .catch((e) => setNote(`⚠️ ${e.parameters?.index !== undefined ? `#${e.parameters.index + 1} · ` : ''}${FIELD_ERRORS[e.parameters?.field] ?? e.message}`))
       .finally(() => setBusy(false));
   };
   return (
-    <Fold title="🌐 Platform" summary={platforms.length ? platforms.map((p) => p.name).join(' · ') : 'មិនទាន់កំណត់'}>
+    <section className="card">
       <p className="muted small">Login ថ្មីជ្រើស Platform មួយ ហើយដាក់តែ Username និង Password។</p>
       {list.map((p, i) => (
         <div key={i} className="login-form">
           <div className="row">
             <input className="field grow" placeholder="ឈ្មោះ (ឧ. VN1)" value={p.name} onChange={(e) => change(i, { name: e.target.value })} />
-            <button className="icon small" onClick={() => { setList(list.filter((_, j) => j !== i)); setNote(null); }} aria-label="Remove">🗑</button>
+            <button className="icon small" onClick={() => { setList(list.filter((_, j) => j !== i)); setNote(null); }} aria-label="លុប">🗑</button>
           </div>
-          <input className="field" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://example.com/api/v1.0.0" value={p.baseUrl} onChange={(e) => change(i, { baseUrl: e.target.value })} />
-          <input className="field mono" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="Basic … (ស្រេចចិត្ត)" value={p.basicAuth} onChange={(e) => change(i, { basicAuth: e.target.value })} />
-          <textarea className="field mono" rows={2} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="platformtype: p99l" value={p.headers} onChange={(e) => change(i, { headers: e.target.value })} />
+          <label className="label"><span className="muted small">API URL</span>
+            <input className="field" inputMode="url" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="https://example.com/api/v1.0.0" value={p.baseUrl} onChange={(e) => change(i, { baseUrl: e.target.value })} />
+          </label>
+          <label className="label"><span className="muted small">Basic auth (ស្រេចចិត្ត)</span>
+            <input className="field mono" autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="Basic … (ស្រេចចិត្ត)" value={p.basicAuth} onChange={(e) => change(i, { basicAuth: e.target.value })} />
+          </label>
+          <label className="label"><span className="muted small">Header បន្ថែម</span>
+            <textarea className="field mono" rows={2} autoCapitalize="off" autoCorrect="off" spellCheck={false} placeholder="platformtype: p99l" value={p.headers} onChange={(e) => change(i, { headers: e.target.value })} />
+          </label>
         </div>
       ))}
       <div className="row">
@@ -260,32 +271,15 @@ function PlatformsForm({ platforms, onSaved }) {
         <span className="small grow">{note}</span>
         <button className="btn small" disabled={busy} onClick={save}>{busy ? '…' : '💾 រក្សាទុក'}</button>
       </div>
-    </Fold>
+    </section>
   );
 }
 
 // ---------------------------------------------------------------- 🔗 link to groups
-/** Group name and member text in lower case, cut into words of 3+ letters or digits. */
-const words = (s) => String(s ?? '').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
-
-/** The member whose username or nickname shares the most words with the group's name, or null. */
-function suggest(groupName, members) {
-  const want = words(groupName);
-  let best = null;
-  let score = 0;
-  for (const m of members) {
-    const text = `${m.username} ${m.nickname ?? ''}`.toLowerCase();
-    const n = want.filter((w) => text.includes(w)).length;
-    if (n > score) { best = m; score = n; }
-  }
-  return best;
-}
-
 /** One login's 🔗: each of the caller's groups with a member to follow, saved row by row. */
 function LinkGroups({ login, onClose, onChanged }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [q, setQ] = useState('');
   const [picked, setPicked] = useState({}); // tgId → userCode
   const [busy, setBusy] = useState(null);
   const [notes, setNotes] = useState({});
@@ -294,9 +288,7 @@ function LinkGroups({ login, onClose, onChanged }) {
 
   if (error) return <p className="error small">{error.message}</p>;
   if (!data) return <SkeletonCard lines={3} />;
-  const members = data.people.flatMap((a) => a.members.map((m) => ({ ...m, agentCode: a.agentCode, agent: a.agent })));
-  const filter = q.trim().toLowerCase();
-  const shown = (m) => !filter || `${m.username} ${m.nickname ?? ''} ${m.agent}`.toLowerCase().includes(filter);
+  const members = data.people.flatMap((a) => a.members.map((m) => ({ ...m, key: m.userCode, agentCode: a.agentCode, agent: a.agent })));
   const link = (g, code) => {
     const m = members.find((x) => x.userCode === code);
     const config = m
@@ -320,15 +312,13 @@ function LinkGroups({ login, onClose, onChanged }) {
         <strong className="grow">🔗 ភ្ជាប់ក្រុម · 🔑 {login.username}</strong>
         <button className="icon small" onClick={onClose}>✕</button>
       </div>
-      <p className="muted small">ជ្រើសសមាជិកសម្រាប់ក្រុមនីមួយៗ — ក្នុងក្រុម គេឃើញតែរបាយការណ៍របស់សមាជិកនោះ។ ⭐ = ឈ្មោះស្រដៀងឈ្មោះក្រុម។ ភ្ជាប់រួច {kh(linked)}/{kh(data.groups.length)}។</p>
-      {!members.length && <p className="muted small">⚠️ Login នេះមិនទាន់មានសមាជិក — ចុច «🔄 ពិនិត្យ Login + បញ្ជី»។</p>}
-      {members.length > 8 && <input className="field" placeholder="🔍 ស្វែងរកសមាជិក…" value={q} onChange={(e) => setQ(e.target.value)} />}
+      <p className="muted small">ជ្រើសសមាជិកសម្រាប់ក្រុមនីមួយៗ — ក្នុងក្រុម គេឃើញតែរបាយការណ៍របស់សមាជិកនោះ។ ⭐ = ឈ្មោះស្រដៀងឈ្មោះក្រុម — សូមពិនិត្យមុនចុច ✅។ ភ្ជាប់រួច {kh(linked)}/{kh(data.groups.length)}។</p>
+      {!members.length && <p className="muted small">⚠️ Login នេះមិនទាន់មានសមាជិក — ចុច «🔄 ពិនិត្យ»។</p>}
       {!data.groups.length && <p className="muted small">មិនទាន់មានក្រុមដែលអ្នកគ្រប់គ្រងទេ។</p>}
       {data.groups.map((g) => {
         const mineNow = g.config.enabled && g.config.loginId === login.id;
         const best = suggest(g.name, members);
         const value = picked[g.tgId] ?? (mineNow ? g.config.memberCode : best?.userCode ?? '');
-        const options = members.filter((m) => shown(m) || m.userCode === value);
         return (
           <div key={g.tgId} className="link-row">
             <div className="small"><strong>🏪 {g.name}</strong></div>
@@ -336,13 +326,9 @@ function LinkGroups({ login, onClose, onChanged }) {
               {g.locked ? '🔒 ប្រើ Login របស់អ្នកផ្សេង' : mineNow ? `✅ 👤 ${g.config.memberName}` : g.config.enabled ? '↪️ ប្រើ Login ផ្សេង' : '⏸ មិនទាន់ភ្ជាប់'}
             </div>
             {!g.locked && members.length > 0 && (
-              <div className="row">
-                <select className="field grow" value={value} onChange={(e) => setPicked({ ...picked, [g.tgId]: e.target.value })}>
-                  <option value="">— ជ្រើសសមាជិក —</option>
-                  {options.map((m) => (
-                    <option key={m.userCode} value={m.userCode}>{m.userCode === best?.userCode ? '⭐ ' : ''}👤 {m.username}{m.nickname ? ` · ${m.nickname}` : ''}</option>
-                  ))}
-                </select>
+              <div className="row top">
+                <MemberPicker members={members} value={value} suggested={best} fallback={mineNow && value === g.config.memberCode ? g.config.memberName : ''}
+                  onPick={(key) => setPicked({ ...picked, [g.tgId]: key })} />
                 {value && value !== (mineNow ? g.config.memberCode : '') && (
                   <button className="btn small" disabled={busy === g.tgId} onClick={() => link(g, value)}>{busy === g.tgId ? '…' : '✅ ភ្ជាប់'}</button>
                 )}
@@ -359,17 +345,16 @@ function LinkGroups({ login, onClose, onChanged }) {
   );
 }
 
-export default function Logins({ standalone = false }) {
+export default function Logins() {
   const [logins, setLogins] = useState(null);
   const [platforms, setPlatforms] = useState([]);
-  const [canEditPlatforms, setCanEditPlatforms] = useState(false);
   const [editing, setEditing] = useState(null); // null | 'new' | id
   const [linking, setLinking] = useState(null); // login id
   const [busy, setBusy] = useState(null); // `${action} ${id}`
   const [notes, setNotes] = useState({}); // id → text
   const [error, setError] = useState(null);
   useEffect(() => {
-    call('logins').then((r) => { setLogins(r.logins); setPlatforms(r.platforms ?? []); setCanEditPlatforms(!!r.canEditPlatforms); }, setError);
+    call('logins').then((r) => { setLogins(r.logins); setPlatforms(r.platforms ?? []); }, setError);
   }, []);
 
   const note = (id, text) => setNotes((n) => ({ ...n, [id]: text }));
@@ -397,10 +382,9 @@ export default function Logins({ standalone = false }) {
   };
 
   if (!logins && !error) return <SkeletonCard lines={2} />;
-  if (!logins) return <Fold title="🔑 Login ឆ្នោត" summary={`⚠️ ${error.message}`} />;
-  const running = logins.filter((l) => l.enabled).length;
-  const body = (
-    <>
+  if (!logins) return <section className="card"><p className="error small">⚠️ {error.message}</p></section>;
+  return (
+    <section className="card">
       {!logins.length && editing !== 'new' && (
         <div className="steps">
           <div><strong>① ➕ បន្ថែម Login</strong> <span className="muted small">— Username និង Password</span></div>
@@ -409,7 +393,7 @@ export default function Logins({ standalone = false }) {
         </div>
       )}
       {logins.map((l) => (editing === l.id ? (
-        <LoginForm key={l.id} login={l} platforms={platforms} onCancel={() => setEditing(null)}
+        <LoginForm key={l.id} login={l} platforms={platforms} onCancel={() => leave(() => setEditing(null))}
           onSaved={saved} onDeleted={(list) => { setLogins(list); setEditing(null); }} />
       ) : (
         <div key={l.id} className="login-item">
@@ -423,7 +407,7 @@ export default function Logins({ standalone = false }) {
                 🧑‍💼 {kh(l.people.length)} · 👤 {kh(l.people.reduce((n, a) => n + a.members.length, 0))} · 🏪 {kh(l.groups)} ក្រុម
               </div>
             </div>
-            <button className="icon" onClick={() => setEditing(l.id)}>✏️</button>
+            <button className="icon" onClick={() => leave(() => setEditing(l.id))}>✏️ កែ</button>
           </div>
           <div className="row">
             <button className="btn grow small" onClick={() => setLinking(linking === l.id ? null : l.id)}>🔗 ភ្ជាប់ក្រុម</button>
@@ -435,18 +419,10 @@ export default function Logins({ standalone = false }) {
         </div>
       )))}
       {editing === 'new' ? (
-        <LoginForm platforms={platforms} onCancel={() => setEditing(null)} onSaved={saved} onDeleted={() => {}} />
+        <LoginForm platforms={platforms} onCancel={() => leave(() => setEditing(null))} onSaved={saved} onDeleted={() => {}} />
       ) : (
-        <button className="btn" onClick={() => setEditing('new')}>➕ បន្ថែម Login</button>
+        <button className="btn" onClick={() => leave(() => setEditing('new'))}>➕ បន្ថែម Login</button>
       )}
-      {canEditPlatforms && <PlatformsForm platforms={platforms} onSaved={setPlatforms} />}
-    </>
-  );
-  // A manager's 🔑 tab is this screen alone: open, not folded.
-  if (standalone) return <section className="card">{body}</section>;
-  return (
-    <Fold title="🔑 Login ឆ្នោត" summary={logins.length ? `${kh(logins.length)} Login · ${kh(running)} កំពុងដំណើរការ · ${logins.map((l) => l.username).join(', ')}` : 'មិនទាន់មាន Login'} start={!logins.length}>
-      {body}
-    </Fold>
+    </section>
   );
 }

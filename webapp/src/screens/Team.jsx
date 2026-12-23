@@ -4,17 +4,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { call } from '../api.js';
+import { ask, useBack } from '../nav.js';
 import Skeleton from '../components/Skeleton.jsx';
 
 const tg = window.Telegram?.WebApp;
 const ROLES = [[null, '—'], ['view', '👁 មើល'], ['manage', '🛠 គ្រប់គ្រង']];
 
 const nameOf = (a) => a.name || (a.username ? `@${a.username}` : String(a.userId));
-
-function confirm(text, go) {
-  if (tg?.showConfirm) tg.showConfirm(text, (ok) => ok && go());
-  else if (window.confirm(text)) go();
-}
 
 export default function Team({ me }) {
   const [team, setTeam] = useState(null);
@@ -24,13 +20,7 @@ export default function Team({ me }) {
   const load = useCallback(() => call('team').then(setTeam, setError), []);
   useEffect(() => { load(); }, [load]);
 
-  // Telegram's Back button closes an opened admin.
-  useEffect(() => {
-    if (!tg?.BackButton) return undefined;
-    const back = () => setOpen(null);
-    if (open) { tg.BackButton.show(); tg.BackButton.onClick(back); }
-    return () => tg.BackButton.offClick(back);
-  }, [open]);
+  useBack(!!open, () => setOpen(null));
 
   if (error) return <main className="content"><p className="error">{error.message}</p></main>;
   if (!team) return <main className="content"><Skeleton cards={3} /></main>;
@@ -94,7 +84,7 @@ function Member({ admin, groups, me, onBack, onChanged }) {
   return (
     <main className="content">
       <div className="row">
-        <button className="icon" onClick={onBack} aria-label="Back">←</button>
+        <button className="icon" onClick={onBack} aria-label="ត្រឡប់ក្រោយ">←</button>
         <div className="grow">
           <strong>{nameOf(admin)}</strong>
           <div className="muted small">
@@ -111,7 +101,7 @@ function Member({ admin, groups, me, onBack, onChanged }) {
             ? <span className="muted small">{admin.config ? 'កំណត់ក្នុង config.js' : 'អ្នកផ្ទាល់'}</span>
             : (
               <button className={`btn small${admin.isSuper ? '' : ' off'}`} disabled={!!busy}
-                onClick={() => confirm(admin.isSuper ? `ដក Super admin ពី ${nameOf(admin)}?` : `ធ្វើឲ្យ ${nameOf(admin)} ជា Super admin? គាត់នឹងមានគ្រប់សិទ្ធិ។`,
+                onClick={() => ask(admin.isSuper ? `ដក Super admin ពី ${nameOf(admin)}?` : `ធ្វើឲ្យ ${nameOf(admin)} ជា Super admin? គាត់នឹងមានគ្រប់សិទ្ធិ។`,
                   () => run('super', 'teamSuper', { userId: admin.userId, on: !admin.isSuper }))}>
                 {admin.isSuper ? 'ON' : 'OFF'}
               </button>
@@ -146,7 +136,7 @@ function Member({ admin, groups, me, onBack, onChanged }) {
 
       {!admin.config && !self && (
         <button className="btn wide danger" disabled={!!busy}
-          onClick={() => confirm(`លុប ${nameOf(admin)} ពីអ្នកគ្រប់គ្រង? គាត់នឹងបាត់សិទ្ធិទាំងអស់។`,
+          onClick={() => ask(`លុប ${nameOf(admin)} ពីអ្នកគ្រប់គ្រង? គាត់នឹងបាត់សិទ្ធិទាំងអស់។`,
             () => run('remove', 'teamRemove', { userId: admin.userId }).then((ok) => ok && onBack()))}>
           🗑 លុបអ្នកគ្រប់គ្រង
         </button>
