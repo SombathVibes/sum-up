@@ -29,6 +29,7 @@ globalThis.fetch = async (url, init) => {
 const { open } = await import(new URL(SDK['sdk/db'], root).href);
 const schema = await import(new URL('tgcloud/schema.js', root).href);
 open(':memory:', schema);
+const { db } = await import(new URL(SDK.sdk, root).href);
 const { runBankAuto, setBankAuto } = await import(new URL('tgcloud/lib/bankauto.js', root).href);
 const { getGroup, saveMessages, upsertGroup } = await import(new URL('tgcloud/lib/store.js', root).href);
 const { ADMIN_IDS, WHITELIST_BOTS } = await import(new URL('tgcloud/lib/config.js', root).href);
@@ -95,4 +96,20 @@ assert.ok(sent.at(-1).text.includes('starting today') && JSON.stringify(sent.at(
 await tap(BOSS);
 assert.equal((await getGroup(-3)).bankAutoBy, 0);
 assert.ok(JSON.stringify(sent.at(-1).reply_markup).includes('9PM: OFF'));
+// The Mini App's switch, sync and agent files: who may use them.
+const ep = async (name) => (await import(new URL(`tgcloud/endpoints/${name}.js`, root).href)).default;
+const as = (id) => ({ initData: { user: { id, first_name: 'A' } } });
+const [bankAuto, groupSync, agentSend] = await Promise.all(['bankAuto', 'groupSync', 'agentSend'].map(ep));
+assert.deepEqual(await bankAuto({ groupId: -3, on: true }, as(BOSS)), { groupId: -3, bankAuto: true, startsToday: true });
+assert.equal((await getGroup(-3)).bankAutoBy, BOSS);
+await assert.rejects(bankAuto({ groupId: -3, on: false }, as(123456)), /super admins/);
+await assert.rejects(groupSync({ groupId: -3, what: 'today' }, as(123456)));
+await assert.rejects(agentSend({ groupId: -3, agentId: 1, kind: 'excel', month: '2026-12' }, as(123456)));
+assert.equal((await groupSync({ groupId: -3, what: 'month', month: '2026-12' }, as(BOSS))).count, 0);
+await assert.rejects(groupSync({ groupId: -3, what: 'month', month: '2027-01' }, as(BOSS)), /Pick what/);
+// A viewer of the group may look, not sync or send files.
+await db.insert(schema.admins).values({ userId: 555, name: 'V', addedBy: 0 }).run();
+await db.insert(schema.adminGroups).values({ userId: 555, groupId: (await getGroup(-3)).id, role: 'view' }).run();
+await assert.rejects(groupSync({ groupId: -3, what: 'today' }, as(555)));
+await assert.rejects(agentSend({ groupId: -3, agentId: 1, kind: 'excel', month: '2026-12' }, as(555)));
 console.log('BANK AUTO OK');

@@ -9,6 +9,7 @@ import { accessBadge, addDays, amount, change, dateOf, monthBounds, timeOf, toda
 import { BillingPanel } from './Billing.jsx';
 import DailyPanel from './Daily.jsx';
 import LotteryCard from './LotteryCard.jsx';
+import SyncPanel from './SyncPanel.jsx';
 import { GroupReportSkeleton } from '../components/Skeleton.jsx';
 
 const tg = window.Telegram?.WebApp;
@@ -36,12 +37,13 @@ export default function Group({ group, startView, onClose, onChanged }) {
   const [report, setReport] = useState(null);
   const [currency, setCurrency] = useState('KHR');
   const [error, setError] = useState(null);
+  const [synced, setSynced] = useState(0); // a sync changes the report: load it again
 
   useEffect(() => {
     setReport(null);
     setError(null);
     call('groupReport', { groupId: group.tgId, ...range }).then(setReport, setError);
-  }, [group.tgId, range]);
+  }, [group.tgId, range, synced]);
 
   const badge = accessBadge(group.status);
   return (
@@ -57,8 +59,10 @@ export default function Group({ group, startView, onClose, onChanged }) {
         <button className={view === 'report' ? 'on' : ''} onClick={() => setView('report')}>📊 របាយការណ៍</button>
         <button className={view === 'billing' ? 'on' : ''} onClick={() => setView('billing')}>⭐ ការជាវ</button>
         {(group.role === 'super' || group.role === 'manage') && <button className={view === 'daily' ? 'on' : ''} onClick={() => setView('daily')}>📥 ឆ្នោត</button>}
+        {(group.role === 'super' || group.role === 'manage') && <button className={view === 'sync' ? 'on' : ''} onClick={() => setView('sync')}>⚙️ Sync</button>}
       </div>
 
+      {view === 'sync' && <SyncPanel group={group} onChanged={() => { setSynced((n) => n + 1); onChanged(); }} />}
       {view === 'daily' && <DailyPanel group={group} />}
       {view === 'billing' && <BillingPanel group={group} onChanged={onChanged} />}
       {view === 'report' && (

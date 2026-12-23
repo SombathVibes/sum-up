@@ -7,6 +7,7 @@ import { useEffect, useState } from 'react';
 import { call } from '../api.js';
 import { Switch, kh } from './Logins.jsx';
 import Skeleton from '../components/Skeleton.jsx';
+import AgentFiles from './AgentFiles.jsx';
 import AutoSend from './AutoSend.jsx';
 import GDrive from './GDrive.jsx';
 
@@ -51,6 +52,7 @@ export default function DailyPanel({ group }) {
         </section>
         {/* 📤 a group's managers set its auto-send, whoever added the login. */}
         {data.config.loginId > 0 && data.autoSend && <AutoSend key={data.config.loginId} group={group} initial={data.autoSend} agents={data.agents ?? []} />}
+        {data.config.loginId > 0 && <AgentFiles key={`files${data.config.loginId}`} group={group} agents={data.agents ?? []} />}
         {data.config.loginId > 0 && <GDrive group={group} />}
       </main>
     );
@@ -91,6 +93,7 @@ export default function DailyPanel({ group }) {
       </section>
 
       {data.config.loginId > 0 && data.autoSend && <AutoSend key={data.config.loginId} group={group} initial={data.autoSend} agents={data.agents ?? []} />}
+        {data.config.loginId > 0 && <AgentFiles key={`files${data.config.loginId}`} group={group} agents={data.agents ?? []} />}
         {data.config.loginId > 0 && <GDrive group={group} />}
 
       {error && <p className="error">{error.message}</p>}

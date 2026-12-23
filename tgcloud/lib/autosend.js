@@ -64,8 +64,8 @@ async function tell(userId, text) {
   await api.sendMessage({ chat_id: userId, text: text.slice(0, 4000) }).catch((e) => console.error('auto-send notice', userId, e?.message ?? e));
 }
 
-/** One agent's today into the group: the 🖼 album and/or the 📊 Excel. Returns problems ([] when all went). */
-async function sendAgent(login, agent, chatId, day, { sendImage, sendExcel, groupId }) {
+/** One agent's `day` into a chat: the 🖼 album and/or its month's 📊 Excel. Returns problems ([] when all went). */
+export async function sendAgent(login, agent, chatId, day, { sendImage, sendExcel, groupId }) {
   const problems = [];
   if (sendImage) {
     try {

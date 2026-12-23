@@ -201,3 +201,7 @@ strong.skt, div.skt { display: block; width: fit-content; }
 /* 📜 activity */
 .activity { display: flex; flex-direction: column; gap: 0; }
 .activity .item { padding: 8px 0; border-top: 1px solid color-mix(in srgb, var(--muted) 20%, transparent); }
+/* 📊 / 🖼 agent files: each picker with its send button */
+.autosend .row .field { min-width: 0; flex: 1; }
+.autosend .row .field.time { flex: none; }
+.autosend .row .btn.small { flex: none; min-width: 104px; white-space: nowrap; }
