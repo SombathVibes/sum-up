@@ -55,7 +55,7 @@ import {
 } from '../lib/store.js';
 import { setBankAuto } from '../lib/bankauto.js';
 import { syncNew, syncRange } from '../lib/sync.js';
-import { adminPanel, groupsPanel, handleTeam, urgentPanel } from '../lib/admin.js';
+import { adminPanel, groupsPanel, handleTeam, leaveGroup, leaveScreen, urgentPanel } from '../lib/admin.js';
 import { accessStatus, offerLabel, priceFor, priceLabel, subscriptionScreen } from '../lib/billing.js';
 import { TERMS_TEXT, WHITELIST_BOTS } from '../lib/config.js';
 import { dailyConfig, dayPicker, dayReportScreen, groupSubject, savedAgents, subjectOf, subjectPicker, tokenSubject, typePicker } from '../lib/daily.js';
@@ -270,6 +270,28 @@ async function handle(query) {
       return handleSync(data, target, show, query.from, role);
     }
 
+    // 🚪 The bot leaves the group (super admins, from the private panel): asks first.
+    if (data === 'LEAVE' || data === 'LEAVEYES') {
+      if (!scopedId || role !== 'super' || !scopedGroup) return refuse('You are not admin 😡');
+      await answer({ callback_query_id: query.id });
+      if (data === 'LEAVE') return showScreen(leaveScreen(scopedGroup));
+      try {
+        await leaveGroup(scopedGroup, query.from);
+      } catch (e) {
+        console.error('leave failed', scopedGroup.id, e);
+        return show(`⚠️ ចាកចេញមិនបាន: ${String(e?.message ?? e).slice(0, 200)}`, { reply_markup: { inline_keyboard: [[{ text: '⬅️ ត្រឡប់ក្រោយ', callback_data: 'BACK' }]] } });
+      }
+      scopedId = null;
+      return showScreen(await groupsPanel(query.from));
+    }
+    // A button from before the bot left: the list, without that group.
+    if (scopedGroup && scopedGroup.status !== 'active') {
+      await answer({ callback_query_id: query.id, text: '🚪 bot បានចាកចេញពីក្រុមនេះហើយ' });
+      scopedId = null;
+      const panel = await groupsPanel(query.from);
+      return panel && showScreen(panel);
+    }
+
     // 📊 Agent Excel: only in the private admin panel (where canView was checked above).
     if (/^XL(SYNC|[AMXID]_|$)/.test(data) && !scopedId) return refuse('ប្រើក្នុង chat ផ្ទាល់ជាមួយ bot 🔒');
 
@@ -414,6 +436,7 @@ async function handle(query) {
             reply_markup: {
               inline_keyboard: [
                 ...inline_keyboard.filter((r) => r[0]?.callback_data !== 'CLOSE'),
+                ...(role === 'super' ? [[{ text: '🚪 ចាកចេញពីក្រុម', callback_data: 'LEAVE' }]] : []),
                 [{ text: '🛠 ក្រុមទាំងអស់', callback_data: 'ADMIN_P_0' }],
               ],
             },

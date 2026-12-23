@@ -12,6 +12,7 @@ const LABEL = {
   'group.lottery': '📥 ឆ្នោតក្រុម',
   'group.autosend': '📤 ផ្ញើស្វ័យប្រវត្តិ',
   'group.bankauto': '📤 របាយការណ៍ធនាគារប្រចាំថ្ងៃ',
+  'group.leave': '🚪 Bot ចាកចេញពីក្រុម',
   'group.gdrive': '☁️ Google Drive ក្រុម',
   'gdrive.connect': '☁️ ភ្ជាប់ Google Drive',
   'gdrive.remove': '☁️ ផ្ដាច់ Google Drive',

@@ -7,6 +7,7 @@ import { call } from '../api.js';
 import { dateOf, timeOf, todayKey } from '../format.js';
 import { Switch } from './Logins.jsx';
 
+const tg = window.Telegram?.WebApp;
 const WHAT = [['today', '📅 ថ្ងៃនេះ'], ['week', '📆 សប្ដាហ៍នេះ'], ['month', '🗓 ខែនេះ'], ['year', '📚 ឆ្នាំនេះ']];
 
 function BankAuto({ group, onChanged }) {
@@ -55,7 +56,31 @@ function BankAuto({ group, onChanged }) {
   );
 }
 
-export default function SyncPanel({ group, onChanged }) {
+/** 🚪 The bot leaves the group, which then disappears from the list (nothing is deleted). */
+function Leave({ group, onLeft }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const leave = () => {
+    const go = () => {
+      setBusy(true);
+      setError(null);
+      call('groupLeave', { groupId: group.tgId }).then(onLeft, (e) => { setError(e.message); setBusy(false); });
+    };
+    const text = `ឱ្យ bot ចាកចេញពី "${group.name}"? ក្រុមនេះនឹងមិនបង្ហាញទៀតទេ។ ទិន្នន័យមិនលុបទេ។${group.starsRenewing ? ' ⚠️ ការបង់ Telegram Stars ដោយស្វ័យប្រវត្តិមិនឈប់ទេ — អ្នកបង់ត្រូវបិទវាដោយខ្លួនឯង។' : ''}`;
+    if (tg?.initData && tg.showConfirm) tg.showConfirm(text, (ok) => ok && go());
+    else if (window.confirm(text)) go();
+  };
+  return (
+    <section className="card">
+      <strong>🚪 ចាកចេញពីក្រុម</strong>
+      <p className="muted small">bot ចេញពីក្រុមនេះ ហើយក្រុមលែងបង្ហាញក្នុងបញ្ជី។ បញ្ចូល bot ទៅក្រុមវិញ ដើម្បីយកក្រុមមកវិញ។</p>
+      <button className="btn danger" disabled={busy} onClick={leave}>{busy ? '…' : '🚪 ចាកចេញ'}</button>
+      {error && <p className="small error">{error}</p>}
+    </section>
+  );
+}
+
+export default function SyncPanel({ group, onChanged, onLeft }) {
   const [busy, setBusy] = useState(null); // which button is running
   const [note, setNote] = useState(null);
   const [last, setLast] = useState(group.lastSyncedAt);
@@ -97,6 +122,7 @@ export default function SyncPanel({ group, onChanged }) {
         {note && <p className="small">{note}</p>}
       </section>
       {group.role === 'super' && <BankAuto group={group} onChanged={onChanged} />}
+      {group.role === 'super' && <Leave group={group} onLeft={onLeft} />}
     </main>
   );
 }

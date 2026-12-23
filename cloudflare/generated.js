@@ -14,6 +14,7 @@ import e_gdriveGet from '../tgcloud/endpoints/gdriveGet.js';
 import e_gdriveRemove from '../tgcloud/endpoints/gdriveRemove.js';
 import e_gdriveSave from '../tgcloud/endpoints/gdriveSave.js';
 import e_groupHistory from '../tgcloud/endpoints/groupHistory.js';
+import e_groupLeave from '../tgcloud/endpoints/groupLeave.js';
 import e_groupLottery from '../tgcloud/endpoints/groupLottery.js';
 import e_groupPayments from '../tgcloud/endpoints/groupPayments.js';
 import e_groupReport from '../tgcloud/endpoints/groupReport.js';
@@ -39,4 +40,4 @@ import e_teamSuper from '../tgcloud/endpoints/teamSuper.js';
 import e_uploadFile from '../tgcloud/endpoints/uploadFile.js';
 
 export const handlers = { "callback_query": h_callback_query, "message": h_message, "pre_checkout_query": h_pre_checkout_query, "subscription": h_subscription };
-export const endpoints = { "activity": e_activity, "agentSend": e_agentSend, "autoSendSave": e_autoSendSave, "bankAuto": e_bankAuto, "dailyGet": e_dailyGet, "dailySave": e_dailySave, "gdriveConnect": e_gdriveConnect, "gdriveGet": e_gdriveGet, "gdriveRemove": e_gdriveRemove, "gdriveSave": e_gdriveSave, "groupHistory": e_groupHistory, "groupLottery": e_groupLottery, "groupPayments": e_groupPayments, "groupReport": e_groupReport, "groupSync": e_groupSync, "groups": e_groups, "lifetime": e_lifetime, "loginDefaults": e_loginDefaults, "loginDelete": e_loginDelete, "loginLinks": e_loginLinks, "loginRun": e_loginRun, "loginSave": e_loginSave, "loginSync": e_loginSync, "logins": e_logins, "me": e_me, "renew": e_renew, "sendCsv": e_sendCsv, "settings": e_settings, "settingsSave": e_settingsSave, "team": e_team, "teamRemove": e_teamRemove, "teamRole": e_teamRole, "teamSuper": e_teamSuper, "uploadFile": e_uploadFile };
+export const endpoints = { "activity": e_activity, "agentSend": e_agentSend, "autoSendSave": e_autoSendSave, "bankAuto": e_bankAuto, "dailyGet": e_dailyGet, "dailySave": e_dailySave, "gdriveConnect": e_gdriveConnect, "gdriveGet": e_gdriveGet, "gdriveRemove": e_gdriveRemove, "gdriveSave": e_gdriveSave, "groupHistory": e_groupHistory, "groupLeave": e_groupLeave, "groupLottery": e_groupLottery, "groupPayments": e_groupPayments, "groupReport": e_groupReport, "groupSync": e_groupSync, "groups": e_groups, "lifetime": e_lifetime, "loginDefaults": e_loginDefaults, "loginDelete": e_loginDelete, "loginLinks": e_loginLinks, "loginRun": e_loginRun, "loginSave": e_loginSave, "loginSync": e_loginSync, "logins": e_logins, "me": e_me, "renew": e_renew, "sendCsv": e_sendCsv, "settings": e_settings, "settingsSave": e_settingsSave, "team": e_team, "teamRemove": e_teamRemove, "teamRole": e_teamRole, "teamSuper": e_teamSuper, "uploadFile": e_uploadFile };

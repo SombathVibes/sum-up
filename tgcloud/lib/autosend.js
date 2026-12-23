@@ -96,7 +96,7 @@ export async function sendAgent(login, agent, chatId, day, { sendImage, sendExce
 /** One group's auto-send for `day`. Returns problems. */
 async function sendGroup(row, day) {
   const group = await getGroupById(row.groupId);
-  if (!group) return [];
+  if (!group || group.status !== 'active') return [];
   const name = group.name ?? String(group.tgId);
   if (!(await hasActiveSubscription(group))) return [`🏪 ${name}: ការជាវផុតកំណត់ — មិនបានផ្ញើ។`];
   const cfg = await dailyConfig(group.id);

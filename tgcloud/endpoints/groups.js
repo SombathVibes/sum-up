@@ -47,6 +47,7 @@ export default async function (input, ctx) {
       lifetime: !!group.lifetime,
       bankAuto: !!group.bankAutoBy, // 📤 the daily bank report
       bankAutoTime: group.bankAutoTime,
+      starsRenewing: group.billingStatus === 'active',
       lastSyncedAt: group.lastSyncedAt,
       status, // { kind, end, daysLeft } | { kind: 'lifetime' } | null (expired)
       last30: [...byDay.values()],

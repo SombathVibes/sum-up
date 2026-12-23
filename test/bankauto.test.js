@@ -13,17 +13,23 @@ Date.now = () => clock;
 const at = (day, hhmm) => { clock = Date.parse(`${day}T${hhmm}:00+07:00`); };
 
 const sent = [];
+const left = [];
 let helperUp = true;
 let refuse = null; // chat id whose messages fail
 globalThis.fetch = async (url, init) => {
   const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
   if (String(url).endsWith('/history')) return helperUp ? Response.json({ messages: [], maxId: 5 }) : new Response('down', { status: 502 });
   const method = String(url).split('/').at(-1);
+  if (method === 'leaveChat') {
+    left.push(body.chat_id);
+    if (body.chat_id === -5) return Response.json({ ok: false, error_code: 403, description: 'Forbidden: bot is not a member of the supergroup chat' }, { status: 403 });
+    if (body.chat_id === -6) return Response.json({ ok: false, error_code: 429, description: 'Too Many Requests' }, { status: 429 });
+  }
   if (/^(send|editMessageText)/.test(method)) {
     if (body.chat_id === refuse) return Response.json({ ok: false, error_code: 403, description: 'Forbidden: bot was kicked' }, { status: 403 });
     sent.push({ method, ...body });
   }
-  return Response.json({ ok: true, result: method === 'getMe' ? { username: 'b' } : { message_id: 1 } });
+  return Response.json({ ok: true, result: method === 'getMe' ? { id: 99, username: 'b' } : { message_id: 1 } });
 };
 
 const { open } = await import(new URL(SDK['sdk/db'], root).href);
@@ -153,4 +159,36 @@ assert.ok((await press(BOSS, 'GROUP_-4')).flat().includes('@-4:ADMIN_P_0')); // 
 assert.deepEqual(await press(BOSS, '@-4:ADMIN_P_0'), list);
 assert.deepEqual((await press(555, 'ADMIN_HOME'))[0], ['GROUP_-3']); // one group: right on the menu
 assert.equal(await press(123456, 'ADMIN_P_0'), null); // not an admin
+// 🚪 Leaving a group: super admins only, asked first; hidden, silent, and back when the bot is added again.
+const onMessage = (await import(new URL('tgcloud/handlers/message.js', root).href)).default;
+const status = async (id) => (await getGroup(id)).status;
+assert.ok((await press(BOSS, 'GROUP_-4')).flat().includes('@-4:LEAVE'));
+assert.ok(!(await press(555, 'GROUP_-3')).flat().includes('@-3:LEAVE')); // a viewer
+await press(555, '@-3:LEAVEYES');
+assert.deepEqual([left, await status(-3)], [[], 'active']);
+assert.deepEqual(await press(BOSS, '@-4:LEAVE'), [['@-4:LEAVEYES'], ['@-4:BACK']]);
+assert.equal(left.length, 0);
+await setBankAuto((await getGroup(-4)).id, BOSS, '21:30');
+assert.ok(!(await press(BOSS, '@-4:LEAVEYES')).flat().includes('GROUP_-4'));
+assert.deepEqual([left, await status(-4)], [[-4], 'left']);
+assert.ok(!(await press(BOSS, 'GROUP_-4')).flat().includes('@-4:LEAVE')); // an old button: the list
+at('2026-12-19', '21:30');
+sent.length = 0;
+await runBankAuto();
+assert.equal(sent.filter((m) => m.chat_id === -4).length, 0);
+await press(BOSS, '@-5:LEAVEYES'); // already removed from it: hidden all the same
+await press(BOSS, '@-6:LEAVEYES'); // Telegram failed: nothing changes
+assert.deepEqual([await status(-5), await status(-6)], ['left', 'active']);
+const inChat = (extra) => onMessage({ message_id: 1, date: clock / 1000, chat: { id: -4, type: 'group', title: 'G' }, from: { id: 1 }, ...extra });
+await inChat({ new_chat_members: [{ id: 98, is_bot: true }] }); // another bot
+await inChat({ text: 'hello' });
+assert.equal(await status(-4), 'left');
+await inChat({ new_chat_members: [{ id: 99, is_bot: true }] });
+assert.equal(await status(-4), 'active');
+const groupLeave = await ep('groupLeave');
+await assert.rejects(groupLeave({ groupId: -4 }, as(555)), /super admins/);
+await groupLeave({ groupId: -4 }, as(BOSS));
+assert.equal(await status(-4), 'left');
+await inChat({ text: '/menu' });
+assert.equal(await status(-4), 'active');
 console.log('BANK AUTO OK');

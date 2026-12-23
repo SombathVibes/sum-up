@@ -62,12 +62,13 @@ export async function checkBigDays() {
   for (const row of rows) {
     try {
       if (!row.setBy) continue;
+      const group = await getGroupById(row.groupId);
+      if (group?.status !== 'active') continue; // 🚪 the bot left it
       const cfg = await dailyConfig(row.groupId);
       if (!cfg.enabled || !cfg.loginId || !cfg.memberCode) continue;
       const final = snapshotWinLose(await reportForDay(cfg.loginId, day, cfg.memberCode));
       if (final === null || Math.abs(final) < row.alertAmount) continue;
       await db.update(groupAutoSend).set({ alertedDay: day }).where(eq(groupAutoSend.groupId, row.groupId)).run();
-      const group = await getGroupById(row.groupId);
       await tell(row.setBy, `${final < 0 ? '🔻' : '🔺'} 🏪 ${group?.name ?? row.groupId} · 👤 ${cfg.memberName || cfg.memberCode}\nថ្ងៃនេះ ៛${riel(final)} — លើស ±៛${riel(row.alertAmount)} ដែលបានកំណត់។`);
     } catch (e) {
       console.error('big-day alert', row.groupId, e?.message ?? e);

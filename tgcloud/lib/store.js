@@ -26,9 +26,9 @@ export const getGroup = async (tgId) => (await groupByChat(tgId))
 export const getGroupById = (id) =>
   db.select().from(groups).where(eq(groups.id, id)).get();
 
-/** Every registered group (Telegram group ids are negative; private chats aren't groups). */
+/** Every registered group the bot hasn't left (Telegram group ids are negative; private chats aren't groups). */
 export const listGroups = () =>
-  db.select().from(groups).where(lt(groups.tgId, 0)).orderBy(asc(groups.name)).all();
+  db.select().from(groups).where(and(lt(groups.tgId, 0), eq(groups.status, 'active'))).orderBy(asc(groups.name)).all();
 
 /** Creates or renames the group; a brand-new group gets a trial unless trial is false. */
 export async function upsertGroup(tgId, name, { trial = true } = {}) {
@@ -111,6 +111,10 @@ export async function hasActiveSubscription(group) {
     .get();
   return !!sub;
 }
+
+/** 'active' or 'left' (schema.js groups.status). */
+export const setGroupStatus = (groupId, status) =>
+  db.update(groups).set({ status }).where(eq(groups.id, groupId)).run();
 
 export const setLifetime = (groupId, lifetime) =>
   db.update(groups).set({ lifetime }).where(eq(groups.id, groupId)).run();

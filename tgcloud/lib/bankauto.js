@@ -71,7 +71,7 @@ export async function runBankAuto() {
   const day = today();
   const key = dayKey(day);
   const due = await db.select().from(groups)
-    .where(and(gt(groups.bankAutoBy, 0), ne(groups.bankAutoDay, key), lte(groups.bankAutoTime, nowHHMM()))).limit(PER_RUN).all();
+    .where(and(eq(groups.status, 'active'), gt(groups.bankAutoBy, 0), ne(groups.bankAutoDay, key), lte(groups.bankAutoTime, nowHHMM()))).limit(PER_RUN).all();
   if (!due.length) return 0;
   await db.update(groups).set({ bankAutoDay: key }).where(or(...due.map((g) => eq(groups.id, g.id)))).run();
   let sent = 0;

@@ -3,7 +3,8 @@
 // actions, and — for super admins — the admin team: add admins and set what
 // each may do in which group.
 
-import { api } from 'sdk';
+import { api, BotApiError } from 'sdk';
+import { logActivity } from './activity.js';
 import { accessStatus } from './billing.js';
 import { MINIAPP_URL } from './config.js';
 import { dayOf, pad2 } from './dates.js';
@@ -11,7 +12,7 @@ import {
   getAdmin, isConfigSuper, isSuper, listAdmins, loginRole, managersOf, ownsLogin, removeAdmin, rolesOf, setGroupRole, setSuper, syncConfigSupers, visibleGroups,
 } from './roles.js';
 import { listLogins } from './logins.js';
-import { listGroups } from './store.js';
+import { listGroups, setGroupStatus } from './store.js';
 import { clearCommands, setCommands } from './telegram.js';
 
 const PAGE = 10;
@@ -130,6 +131,35 @@ export async function urgentPanel(user, page = 0) {
       ],
     },
   };
+}
+
+/** LEAVE: asks before the bot leaves a group (super admins). */
+export const leaveScreen = (group) => ({
+  text: [
+    `🚪 ឱ្យ bot ចាកចេញពីក្រុម <b>${escape(group.name ?? group.tgId)}</b>?`,
+    '',
+    '• ក្រុមនេះនឹងមិនបង្ហាញក្នុងបញ្ជីទៀតទេ ហើយ bot ឈប់កត់ត្រា និងឈប់ផ្ញើរបាយការណ៍។',
+    '• ទិន្នន័យចាស់មិនលុបទេ — បញ្ចូល bot ទៅក្រុមវិញ ក្រុមនឹងត្រឡប់មកវិញ។',
+    ...(group.billingStatus === 'active' ? ['', '⚠️ ក្រុមនេះកំពុងបង់ Telegram Stars ដោយស្វ័យប្រវត្តិ។ ការចាកចេញមិនបញ្ឈប់ការបង់ទេ — អ្នកបង់ត្រូវបិទវាដោយខ្លួនឯង។'] : []),
+  ].join('\n'),
+  parse_mode: 'HTML',
+  reply_markup: { inline_keyboard: [[{ ...btn('🚪 ចាកចេញ', 'LEAVEYES'), style: 'danger' }], [btn('⬅️ ទេ', 'BACK')]] },
+});
+
+/**
+ * The bot leaves the group and it's hidden (status 'left'); its data stays.
+ * Already out of it (removed, or the group is gone): just hidden. Any other
+ * failure throws and changes nothing.
+ */
+export async function leaveGroup(group, user) {
+  try {
+    await api.leaveChat({ chat_id: group.tgId });
+  } catch (e) {
+    const out = e instanceof BotApiError && (e.code === 403 || /chat not found|not a member|PEER_ID_INVALID/i.test(e.description ?? ''));
+    if (!out) throw e;
+  }
+  await setGroupStatus(group.id, 'left');
+  await logActivity(user, 'group.leave', group.name ?? String(group.tgId), '');
 }
 
 const displayName = (a) => a.name ?? (a.username ? `@${a.username}` : String(a.userId));

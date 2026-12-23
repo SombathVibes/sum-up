@@ -62,7 +62,7 @@ export default function Group({ group, startView, onClose, onChanged }) {
         {(group.role === 'super' || group.role === 'manage') && <button className={view === 'sync' ? 'on' : ''} onClick={() => setView('sync')}>⚙️ Sync</button>}
       </div>
 
-      {view === 'sync' && <SyncPanel group={group} onChanged={() => { setSynced((n) => n + 1); onChanged(); }} />}
+      {view === 'sync' && <SyncPanel group={group} onChanged={() => { setSynced((n) => n + 1); onChanged(); }} onLeft={() => { onChanged(); onClose(); }} />}
       {view === 'daily' && <DailyPanel group={group} />}
       {view === 'billing' && <BillingPanel group={group} onChanged={onChanged} />}
       {view === 'report' && (

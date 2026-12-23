@@ -13,15 +13,29 @@ import { listLogins, pushSchedule } from '../lib/logins.js';
 import { runDue } from '../lib/schedule.js';
 import { forwardReceipt, isReceipt } from '../lib/receipts.js';
 import { parseAmount } from '../lib/parse.js';
-import { getGroup, hasActiveSubscription, listGroups, migrateGroup, saveMessages, setSetting, upsertGroup } from '../lib/store.js';
+import { getGroup, hasActiveSubscription, listGroups, migrateGroup, saveMessages, setGroupStatus, setSetting, upsertGroup } from '../lib/store.js';
 import { addAdmin, canManage, isSuper, roleIn } from '../lib/roles.js';
-import { parseCommand, sendScreen, sendSupport } from '../lib/telegram.js';
+import { getMe, parseCommand, sendScreen, sendSupport } from '../lib/telegram.js';
 import { menuKeyboard, menuText, syncMenu } from '../lib/ui.js';
+
+/** The bot was added back to a group it had left (🚪), or someone uses a command there: it's active again. */
+async function backInGroup(message) {
+  const command = /^\//.test(message.text ?? '') && !message.from?.is_bot;
+  if (!(message.chat.id < 0) || !(command || message.new_chat_members?.some((m) => m.is_bot))) return;
+  const group = await getGroup(message.chat.id);
+  if (group?.status !== 'left') return;
+  if (!command) {
+    const me = await getMe();
+    if (!message.new_chat_members.some((m) => m.id === me.id)) return; // another bot
+  }
+  await setGroupStatus(group.id, 'active');
+}
 
 export default async function (message) {
   // The group became a supergroup (new chat id): keep it as the same group.
   if (message.migrate_to_chat_id) return migrateGroup(message.chat.id, message.migrate_to_chat_id);
   if (message.migrate_from_chat_id) return migrateGroup(message.migrate_from_chat_id, message.chat.id);
+  await backInGroup(message);
   // Never answer another bot: that is how bot-to-bot loops start.
   if (message.from?.is_bot) return savePayment(message);
   if (message.successful_payment) return recordPayment(message);

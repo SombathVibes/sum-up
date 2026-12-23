@@ -7,6 +7,8 @@ export const groups = table('groups', {
   id:            integer('id').primaryKey({ autoIncrement: true }),
   tgId:          integer('tg_id').notNull().unique(),
   name:          text('name'),
+  // 'active', or 'left': the bot left it (🚪), so it's hidden and nothing is
+  // sent there; its data stays, and adding the bot back makes it active again.
   status:        text('status').notNull().default('active'),
   // Lifetime access (e.g. the owner's own groups): never expires, no billing.
   lifetime:      boolean('lifetime').notNull().default(false),
