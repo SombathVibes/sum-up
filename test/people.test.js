@@ -3,7 +3,7 @@
 // looked at. In-memory database, fake Telegram and lottery API.
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { AGENTS, calls, down, lottery } from './fakelottery.js';
+import { AGENTS, calls, down, lottery, tokenFor } from './fakelottery.js';
 
 const root = new URL('../', import.meta.url);
 const SDK = { sdk: 'dev/sdk/index.js', 'sdk/db': 'dev/sdk/db.js' };
@@ -19,7 +19,7 @@ const PAST = '2026-12-15';
 
 const sent = [];
 globalThis.fetch = async (url, init) => {
-  if (String(url).startsWith('https://lotto.test/')) return lottery(url);
+  if (String(url).startsWith('https://lotto.test/')) return lottery(url, init);
   const method = String(url).split('/').at(-1);
   const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
   if (/^(send|editMessageText)/.test(method)) sent.push(body);
@@ -31,7 +31,7 @@ const schema = await im('tgcloud/schema.js');
 open(':memory:', schema);
 const { db } = await im(SDK.sdk);
 const daily = await im('tgcloud/lib/daily.js');
-const { subjectTotals } = await im('tgcloud/lib/agents.js');
+const { loginsOverview, memberOptions, subjectTotals } = await im('tgcloud/lib/agents.js');
 const { lotteryRange } = await im('tgcloud/lib/lotterysum.js');
 const { getLogin } = await im('tgcloud/lib/logins.js');
 const { runLogin } = await im('tgcloud/lib/schedule.js');
@@ -139,4 +139,14 @@ assert.ok((await tap('DRNOW_11')).text.includes('agentB'));
 // The scheduled run reports on each person followed.
 const run = await runLogin(login, TODAY);
 assert.deepEqual(run.reports.map((r) => [r.subject, r.ok]), [['', true], ['200', true]]);
+
+// A login that is an agent itself: the agent and its members can be picked.
+await db.insert(schema.lotteryLogins).values({ username: 'agentB', password: 'x', baseUrl: 'https://lotto.test/api', token: tokenFor({ userCode: '200', userRole: 'agent', username: 'agentB', nickname: 'B' }) }).run();
+await memberOptions(await getLogin(2, { secret: true }));
+const [own] = (await loginsOverview()).filter((l) => l.id === 2);
+assert.deepEqual(own.people.map((a) => [a.agent, a.agentCode, a.agentNick, a.members.map((m) => m.username)]), [['agentB', '200', 'B', ['memB1', 'memB2']]]);
+// A login above the agents still lists only those under it.
+assert.deepEqual((await memberOptions(login)).map((a) => a.agent), ['agentA', 'agentB']);
+const ownRun = await runLogin(await getLogin(2, { secret: true }), TODAY);
+assert.deepEqual([ownRun.agents.error, ownRun.members.error, ownRun.totalsError], [null, null, null]);
 console.log('PEOPLE OK');

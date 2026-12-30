@@ -235,11 +235,11 @@ export function openSession(login, signal) {
   return request;
 }
 
-/** Who the login is, from its token: { code, level (its role, e.g. 'master'), name }. */
+/** Who the login is, from its token: { code, level (its role, e.g. 'master'; 'agent' when unknown), name, nick }. */
 export async function loginUser(request) {
   const p = jwtPayload((await request.token()) ?? '') ?? {};
   const role = String(p.userRole ?? '');
-  return { code: String(p.userCode ?? ''), level: /^[a-z]+$/i.test(role) ? role.toLowerCase() : 'agent', name: String(p.username ?? p.user_name ?? '') };
+  return { code: String(p.userCode ?? ''), level: /^[a-z]+$/i.test(role) ? role.toLowerCase() : 'agent', name: String(p.username ?? p.user_name ?? ''), nick: String(p.nickname ?? '') };
 }
 
 // ---------------------------------------------------------------- platforms

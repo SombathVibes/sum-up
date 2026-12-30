@@ -22,7 +22,7 @@ import { and, asc, eq, gte, lt, lte } from 'sdk/db';
 import { agentDailyTotals, agents } from '../schema.js';
 import { addDays, dayKey, now, parseDayKey, startOf, today } from './dates.js';
 import { groupsOfLogin } from './daily.js';
-import { listLogins, openSession } from './logins.js';
+import { listLogins, loginUser, openSession } from './logins.js';
 import { copyExcelForGroup } from './gdrive.js';
 import { getSetting, setSetting } from './store.js';
 import { counted, memberHtml, memberValues, sheetHtml, sheetValues } from './sheetimage.js';
@@ -107,11 +107,18 @@ export const getAgent = (id) => db.select().from(agents).where(eq(agents.id, id)
 
 /** Refreshes a login's agents and their members from the API. Returns the list. */
 export async function syncAgents(login) {
-  const { json } = sessionFor(login);
+  const session = sessionFor(login);
+  const { json } = session;
   // Every agent the login can see, whatever its level (super-senior, senior,
   // master…): with no userCode the API scopes the list by the token; with the
   // login's own code it would match only agents whose master is that code.
   const found = await listUsers(json, 'all', 'agent');
+  // A login that is an agent itself: the API lists only who is under it, so
+  // its own agent is added (its members come from the list below).
+  const me = await loginUser(session);
+  if (me.level === 'agent' && me.code && me.name && !found.some((a) => a.userCode === me.code)) {
+    found.unshift({ username: me.name, userCode: me.code, nickname: me.nick, agentCode: null });
+  }
   const keep = new Set(found.map((a) => a.userCode));
   for (const a of await loginAgents(login.id)) {
     if (!keep.has(a.userCode)) await db.delete(agents).where(eq(agents.id, a.id)).run();

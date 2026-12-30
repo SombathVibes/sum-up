@@ -9,7 +9,10 @@ export const AGENTS = [
 export const calls = []; // paths asked for
 export const down = new Set(); // levels ('member' / 'agent') that fail
 
-export function lottery(input) {
+/** A token saying who signed in, as the real API's (a JWT). */
+export const tokenFor = (user) => `h.${btoa(JSON.stringify(user))}.s`;
+
+export function lottery(input, init) {
   const url = new URL(input);
   const q = url.searchParams;
   const path = url.pathname.replace(/^\/api\//, '');
@@ -17,6 +20,12 @@ export function lottery(input) {
   if (path === 'auth/login') return Response.json({ token: 't' });
   const members = AGENTS.flatMap((a) => a.members.map(([code, name]) => ({ code, name, agent: a })));
   if (path === 'user/list-user-levels') {
+    // An agent's own login: no agents under it, and only its members.
+    let me = {};
+    try { me = JSON.parse(atob(init.headers.Authorization.split('.')[1])); } catch { /* a login above the agents */ }
+    if (me.userRole === 'agent') {
+      return Response.json({ data: q.get('filterByLevel') === 'agent' ? [] : members.filter((m) => m.agent.code === me.userCode).map((m) => ({ username: m.name, userCode: m.code, agentCode: m.agent.code })) });
+    }
     const list = q.get('filterByLevel') === 'agent' ? AGENTS.map((a) => ({ username: a.name, userCode: a.code }))
       : members.map((m) => ({ username: m.name, userCode: m.code, agentCode: m.agent.code }));
     return Response.json({ data: list });
