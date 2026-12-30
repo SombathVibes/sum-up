@@ -35,7 +35,7 @@ export async function autoSendConfig(groupId) {
   return { enabled: !!r.enabled, time: r.time, agentIds: parseIds(r.agentIds), sendImage: !!r.sendImage, sendExcel: !!r.sendExcel, alertAmount: r.alertAmount, setBy: r.setBy };
 }
 
-/** Checks new settings; `agentIds` must be among `allowed` (the group's login's agents). { values } or { error }. */
+/** Checks new settings; `agentIds` must be among `allowed` (the agents under the group's logins). { values } or { error }. */
 export function checkAutoSend(input, allowed) {
   const enabled = input.enabled === true;
   const time = String(input.time ?? '');
@@ -100,13 +100,13 @@ async function sendGroup(row, day) {
   const name = group.name ?? String(group.tgId);
   if (!(await hasActiveSubscription(group))) return [`🏪 ${name}: ការជាវផុតកំណត់ — មិនបានផ្ញើ។`];
   const cfg = await dailyConfig(group.id);
-  const login = cfg.loginId ? await getLogin(cfg.loginId, { secret: true }) : null;
-  if (!login) return [`🏪 ${name}: មិនមាន Login ឆ្នោត — មិនបានផ្ញើ។`];
+  if (!cfg.loginId) return [`🏪 ${name}: មិនមាន Login ឆ្នោត — មិនបានផ្ញើ។`];
   const problems = [];
   for (const id of parseIds(row.agentIds)) {
     const agent = await getAgent(id);
-    if (!agent || agent.loginId !== login.id) {
-      problems.push(`🏪 ${name}: ភ្នាក់ងារ #${id} មិននៅក្រោម Login នេះទៀតទេ។`);
+    const login = cfg.loginIds.includes(agent?.loginId) ? await getLogin(agent.loginId, { secret: true }) : null;
+    if (!login) {
+      problems.push(`🏪 ${name}: ភ្នាក់ងារ #${id} មិននៅក្រោម Login របស់ក្រុមនេះទៀតទេ។`);
       continue;
     }
     problems.push(...(await sendAgent(login, agent, group.tgId, day, row)));

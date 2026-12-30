@@ -10,7 +10,7 @@ export const calls = []; // paths asked for
 export const down = new Set(); // levels ('member' / 'agent') that fail
 
 /** A token saying who signed in, as the real API's (a JWT). */
-export const tokenFor = (user) => `h.${btoa(JSON.stringify(user))}.s`;
+export const tokenFor = (user) => `h.${Buffer.from(JSON.stringify(user)).toString('base64url')}.s`;
 
 export function lottery(input, init) {
   const url = new URL(input);
@@ -22,7 +22,7 @@ export function lottery(input, init) {
   if (path === 'user/list-user-levels') {
     // An agent's own login: no agents under it, and only its members.
     let me = {};
-    try { me = JSON.parse(atob(init.headers.Authorization.split('.')[1])); } catch { /* a login above the agents */ }
+    try { me = JSON.parse(Buffer.from(init.headers.Authorization.split('.')[1], 'base64url')); } catch { /* a login above the agents */ }
     if (me.userRole === 'agent') {
       return Response.json({ data: q.get('filterByLevel') === 'agent' ? [] : members.filter((m) => m.agent.code === me.userCode).map((m) => ({ username: m.name, userCode: m.code, agentCode: m.agent.code })) });
     }

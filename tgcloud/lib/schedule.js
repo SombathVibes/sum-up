@@ -64,7 +64,7 @@ export async function runLogin(login, day = dayKey(today())) {
   const followed = new Map();
   for (const g of await groupsOfLogin(login.id)) for (const p of g.people) followed.set(p.code, p);
   if (followed.size) {
-    const who = await groupSubject({ loginId: login.id, people: [...followed.values()] });
+    const who = await groupSubject({ people: [...followed.values()] });
     for (const p of who.people ?? [who]) {
       const { error } = p.kind === 'agent' ? agents : members;
       reports.push({ who: p, subject: p.key, ok: !error, error });

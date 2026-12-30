@@ -136,10 +136,10 @@ export const lotteryLogins = table('lottery_logins', {
   ownerId:    integer('owner_id').notNull().default(0),
 });
 
-// A group's lottery report: which login, and which members and agents under it
-// the group follows (`people`, JSON [{ kind, code, name, agentCode }]; see
-// lib/daily.js). In the group, only these are seen. groupId is groups.id.
-// member_code/member_name/agent_code: the first of them, the only one before
+// A group's lottery report: the members and agents the group follows, each
+// under a login (`people`, JSON [{ kind, code, name, agentCode, loginId }];
+// see lib/daily.js). In the group, only these are seen. groupId is groups.id.
+// login_id/member_code/member_name/agent_code: the first of them, the only one before
 // `people` was added.
 export const groupLotterySettings = table('group_lottery_settings', {
   groupId:    integer('group_id').primaryKey(),

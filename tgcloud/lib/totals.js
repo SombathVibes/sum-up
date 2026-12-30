@@ -116,11 +116,11 @@ export function totalsPicker(who, { canSwitch = false } = {}) {
   };
 }
 
-/** One period's totals for a subject (`who`, daily.js subjectOf) with a login (secret); `refresh`: today fetched again. */
-export async function totalsScreen(group, login, who, data, { refresh = false, canSwitch = false } = {}) {
+/** One period's totals for a subject (`who`, daily.js subjectOf); `refresh`: today fetched again. */
+export async function totalsScreen(who, data, { refresh = false, canSwitch = false } = {}) {
   const p = periodOf(data);
   if (!p) return totalsPicker(who, { canSwitch });
-  const [cur, prev] = await Promise.all([subjectTotals(login, who, p.days, { refresh }), subjectTotals(login, who, previousDays(p)).catch(() => null)]);
+  const [cur, prev] = await Promise.all([subjectTotals(who, p.days, { refresh }), subjectTotals(who, previousDays(p)).catch(() => null)]);
   const r = cur.report;
   const s = cur.send;
   const doc = new Doc()

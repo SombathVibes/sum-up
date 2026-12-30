@@ -27,9 +27,10 @@ const escape = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').rep
 export const MAX_PEOPLE = 30;
 
 /**
- * A group's settings: { enabled, loginId, people } (off, nobody when none).
- * people: whom the group follows, [{ kind: 'member'|'agent', code, name,
- * agentCode }], all under one login. groupId is groups.id.
+ * A group's settings: { enabled, loginId, loginIds, people } (off, nobody
+ * when none). people: whom the group follows, [{ kind: 'member'|'agent',
+ * code, name, agentCode, loginId }]; loginIds: the logins they're under;
+ * loginId: the first one's (0: none). groupId is groups.id.
  */
 export async function dailyConfig(groupId) {
   return configOf(await db.select().from(groupLotterySettings).where(eq(groupLotterySettings.groupId, groupId)).get());
@@ -39,8 +40,13 @@ function configOf(r) {
   let people = parseList(r?.people);
   // Saved before a group could follow several: its one member.
   if (!people.length && r?.memberCode) people = [{ kind: 'member', code: r.memberCode, name: r.memberName, agentCode: r.agentCode }];
-  return { enabled: !!r?.enabled, loginId: r?.loginId ?? 0, people };
+  // Saved before they could be under several logins: all under the group's one.
+  // Without a login (it was deleted), nobody can be followed.
+  people = people.map((p) => ({ ...p, loginId: p.loginId || r.loginId })).filter((p) => p.loginId);
+  return { enabled: !!r?.enabled, loginId: r?.loginId ?? 0, loginIds: loginIdsOf(people), people };
 }
+
+const loginIdsOf = (people) => [...new Set(people.map((p) => p.loginId).filter(Boolean))];
 
 /** Whether a group's lottery report can be shown: on, with someone to follow. */
 export const lotteryOn = (cfg) => cfg.enabled && !!cfg.loginId && cfg.people.length > 0;
@@ -58,7 +64,6 @@ export function peopleNames(people, max = 3) {
  */
 export function checkDaily(input) {
   const enabled = !!input.enabled;
-  const loginId = Number(input.loginId) || 0;
   // A Mini App page opened before the list existed sends its one member.
   const raw = Array.isArray(input.people) ? input.people
     : input.memberCode ? [{ kind: 'member', code: input.memberCode, name: input.memberName, agentCode: input.agentCode }] : [];
@@ -68,16 +73,22 @@ export function checkDaily(input) {
     const code = String(p?.code ?? '').trim();
     const agentCode = kind === 'agent' ? code : String(p?.agentCode ?? '').trim();
     if (!/^\d{1,20}$/.test(code) || !/^\d{1,20}$/.test(agentCode)) return { error: 'member' };
-    byCode.set(code, { kind, code, name: String(p.name ?? '').trim().slice(0, 80), agentCode });
+    const loginId = Number(p.loginId ?? input.loginId) || 0;
+    if (!loginId) return { error: 'member' };
+    byCode.set(code, { kind, code, name: String(p.name ?? '').trim().slice(0, 80), agentCode, loginId });
   }
   const people = [...byCode.values()].filter((p) => p.kind === 'agent' || byCode.get(p.agentCode)?.kind !== 'agent');
   if (people.length > MAX_PEOPLE) return { error: 'people' };
-  if ((people.length && !loginId) || (enabled && !people.length)) return { error: 'member' };
-  return { values: { enabled, loginId: people.length ? loginId : 0, people } };
+  if (enabled && !people.length) return { error: 'member' };
+  return { values: { enabled, loginId: people[0]?.loginId ?? 0, loginIds: loginIdsOf(people), people } };
 }
 
 export async function saveDailyConfig(groupId, values) {
-  if (values.loginId && !(await getLogin(values.loginId))) throw Object.assign(new Error('login'), { field: 'member' });
+  for (const id of loginIdsOf(values.people)) if (!(await getLogin(id))) throw Object.assign(new Error('login'), { field: 'member' });
+  await writeConfig(groupId, values);
+}
+
+async function writeConfig(groupId, values) {
   const [first] = values.people;
   const row = {
     enabled: values.enabled, loginId: values.loginId, people: JSON.stringify(values.people),
@@ -89,30 +100,35 @@ export async function saveDailyConfig(groupId, values) {
     .run();
 }
 
-/** Enabled groups following a login: [{ groupId, people }]. */
+/** Enabled groups following someone under a login: [{ groupId, people }] (only those under it). */
 export async function groupsOfLogin(loginId) {
-  const rows = await db.select().from(groupLotterySettings)
-    .where(and(eq(groupLotterySettings.loginId, loginId), eq(groupLotterySettings.enabled, true))).all();
-  return rows.map((r) => ({ groupId: r.groupId, people: configOf(r).people }));
+  const rows = await db.select().from(groupLotterySettings).where(eq(groupLotterySettings.enabled, true)).all();
+  return rows.map((r) => ({ groupId: r.groupId, people: configOf(r).people.filter((p) => p.loginId === loginId) }))
+    .filter((g) => g.people.length);
 }
 
-/** A deleted login: groups that followed it are switched off. */
-export const dropLoginFromGroups = (loginId) => db.update(groupLotterySettings)
-  .set({ enabled: false, loginId: 0 }).where(eq(groupLotterySettings.loginId, loginId)).run();
+/** A deleted login: its people leave the groups that followed them; a group left with nobody is switched off. */
+export async function dropLoginFromGroups(loginId) {
+  for (const r of await db.select().from(groupLotterySettings).all()) {
+    const cfg = configOf(r);
+    const people = cfg.people.filter((p) => p.loginId !== loginId);
+    if (people.length === cfg.people.length) continue;
+    await writeConfig(r.groupId, { enabled: cfg.enabled && people.length > 0, loginId: people[0]?.loginId ?? 0, people });
+  }
+}
 
 // ---------------------------------------------------------------- saved reports
 /** One day's saved report ('YYYY-MM-DD') for a subject ('' = everyone), or undefined. */
 export const reportForDay = (loginId, day, subject = '') => db.select().from(drawReports)
   .where(and(eq(drawReports.loginId, loginId), eq(drawReports.day, day), eq(drawReports.subject, subject))).get();
 
-/** Whose saved reports a subject reads: its own, or each of a group's people. */
+/** Whose saved reports a subject reads: its own, or each of a group's people (each under their own login). */
 const partsOf = (who) => (who.kind === 'group' ? who.people : [who]);
-const savedFor = (who) => or(...partsOf(who).map((p) => eq(drawReports.subject, p.key)));
+const savedFor = (who) => or(...partsOf(who).map((p) => and(eq(drawReports.loginId, p.loginId), eq(drawReports.subject, p.key))));
 
 /** A day's saved reports of a group's people, by code (only those saved). */
-async function savedParts(loginId, day, who) {
-  const rows = await db.select().from(drawReports)
-    .where(and(eq(drawReports.loginId, loginId), eq(drawReports.day, day), savedFor(who))).all();
+async function savedParts(day, who) {
+  const rows = await db.select().from(drawReports).where(and(eq(drawReports.day, day), savedFor(who))).all();
   return new Map(rows.map((r) => [r.subject, r]));
 }
 
@@ -121,16 +137,16 @@ async function savedParts(loginId, day, who) {
  * theirs added up (combineReports), from those saved; `whole`: only when
  * everyone's is there.
  */
-export async function savedReport(loginId, day, who, { whole = false } = {}) {
-  if (who.kind !== 'group') return reportForDay(loginId, day, who.key);
-  const row = combineReports(day, who, await savedParts(loginId, day, who));
+export async function savedReport(day, who, { whole = false } = {}) {
+  if (who.kind !== 'group') return reportForDay(who.loginId, day, who.key);
+  const row = combineReports(day, who, await savedParts(day, who));
   return !row.ok || (whole && row.failed.length) ? undefined : row;
 }
 
 /** Days ('YYYY-MM-DD') in [from, to] that have a successful saved report for a subject (for several people: everyone's). */
-export async function reportDays(loginId, from, to, who) {
+export async function reportDays(from, to, who) {
   const rows = await db.select({ day: drawReports.day }).from(drawReports)
-    .where(and(eq(drawReports.loginId, loginId), savedFor(who), gte(drawReports.day, from), lte(drawReports.day, to), eq(drawReports.ok, true)))
+    .where(and(savedFor(who), gte(drawReports.day, from), lte(drawReports.day, to), eq(drawReports.ok, true)))
     .all();
   const count = new Map();
   for (const r of rows) count.set(r.day, (count.get(r.day) ?? 0) + 1);
@@ -162,19 +178,19 @@ export async function savedAgents(loginId) {
 
 /**
  * A subject key as { key, kind: 'all'|'agent'|'member', code, level, name,
- * nick, agentCode }, checked against the login's saved agents and members; an
+ * nick, agentCode, loginId }, checked against the login's saved agents and members; an
  * unknown code is everyone. For everyone, code/level/name come from the login
  * once signed in (fetchReport).
  */
 export async function subjectOf(loginId, key) {
-  return (key && findSubject(await savedAgents(loginId), key)) || { key: '', kind: 'all', code: '', level: '', name: '', nick: '', agentCode: '' };
+  return (key && findSubject(await savedAgents(loginId), key)) || { key: '', kind: 'all', code: '', level: '', name: '', nick: '', agentCode: '', loginId };
 }
 
 function findSubject(list, key) {
   for (const a of list) {
-    if (a.userCode === key) return { key, kind: 'agent', code: key, level: 'agent', name: a.username, nick: a.nickname, agentCode: key };
+    if (a.userCode === key) return { key, kind: 'agent', code: key, level: 'agent', name: a.username, nick: a.nickname, agentCode: key, loginId: a.loginId };
     const m = a.memberList.find((x) => x.userCode === key);
-    if (m) return { key, kind: 'member', code: key, level: 'member', name: m.username, nick: m.nickname ?? '', agentCode: a.userCode };
+    if (m) return { key, kind: 'member', code: key, level: 'member', name: m.username, nick: m.nickname ?? '', agentCode: a.userCode, loginId: a.loginId };
   }
   return null;
 }
@@ -185,9 +201,9 @@ function findSubject(list, key) {
  * several, { key: 'g', kind: 'group', people: [subjects] }.
  */
 export async function groupSubject(cfg) {
-  const list = await savedAgents(cfg.loginId);
-  const found = cfg.people.map((p) => findSubject(list, p.code)
-    ?? { key: p.code, kind: p.kind, code: p.code, level: p.kind, name: p.name || p.code, nick: '', agentCode: p.agentCode });
+  const lists = new Map(await Promise.all([...new Set(cfg.people.map((p) => p.loginId))].map(async (id) => [id, await savedAgents(id)])));
+  const found = cfg.people.map((p) => findSubject(lists.get(p.loginId), p.code)
+    ?? { key: p.code, kind: p.kind, code: p.code, level: p.kind, name: p.name || p.code, nick: '', agentCode: p.agentCode, loginId: p.loginId });
   // A member who has since moved under a picked agent isn't counted twice.
   const people = found.filter((p) => p.kind === 'agent' || !found.some((a) => a.key === p.agentCode));
   return people.length === 1 ? people[0] : { key: 'g', kind: 'group', code: '', level: '', name: '', nick: '', agentCode: '', people };
@@ -397,25 +413,29 @@ const betOf = (d) => Number(d.betAmountKhr ?? d.commissionKhr) || 0;
 
 /**
  * combineReports for a day, fetching those not saved yet (`refresh`: all of
- * them): one call for the members and one for the agents (each again for 📤),
- * however many there are.
+ * them): per login, one call for the members and one for the agents (each
+ * again for 📤), however many there are.
  */
-async function groupReport(login, day, who, { refresh = false } = {}) {
-  let rows = refresh ? new Map() : await savedParts(login.id, day, who);
+async function groupReport(day, who, { refresh = false } = {}) {
+  let rows = refresh ? new Map() : await savedParts(day, who);
   const need = who.people.filter((p) => !rows.get(p.key)?.ok);
   if (need.length) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
     try {
-      const request = openSession(login, controller.signal);
-      for (const level of ['member', 'agent']) {
-        const list = need.filter((p) => p.kind === level).map((p) => ({ userCode: p.code, username: p.name }));
-        if (list.length) await fetchLevelReports(login, day, level, async () => list, { request });
-      }
+      await Promise.all(loginIdsOf(need).map(async (id) => {
+        const login = await getLogin(id, { secret: true });
+        if (!login) return; // its people count as failed
+        const request = openSession(login, controller.signal);
+        for (const level of ['member', 'agent']) {
+          const list = need.filter((p) => p.loginId === id && p.kind === level).map((p) => ({ userCode: p.code, username: p.name }));
+          if (list.length) await fetchLevelReports(login, day, level, async () => list, { request });
+        }
+      }));
     } finally {
       clearTimeout(timer);
     }
-    rows = await savedParts(login.id, day, who);
+    rows = await savedParts(day, who);
   }
   return combineReports(day, who, rows);
 }
@@ -727,12 +747,12 @@ export function typePicker(who, { canSwitch = false } = {}) {
  * days with a saved report. Buttons: DREP_<day>_<who>, DRWK_<page>_<who>,
  * TOT_<who>, and DRWHO when `canSwitch`.
  */
-export async function dayPicker(cfg, who, page = 0, { canSwitch = false } = {}) {
+export async function dayPicker(who, page = 0, { canSwitch = false } = {}) {
   const tok = subjectToken(who.key);
   const now = today();
   const first = addDays(now, -7 * page);
   const days = Array.from({ length: 7 }, (_, i) => dayKey(addDays(first, -i)));
-  const saved = await reportDays(cfg.loginId, days.at(-1), days[0], who);
+  const saved = await reportDays(days.at(-1), days[0], who);
   const label = (key, i) => {
     const mark = saved.has(key) ? ' •' : '';
     if (page === 0 && i === 0) return `ថ្ងៃនេះ${mark}`;
@@ -791,20 +811,20 @@ export function groupPicker(who, { target, back }) {
 
 /**
  * One day's report for a subject: the saved one, or (none saved yet, or
- * `refresh`) fetched now with the group's login and saved. Buttons:
+ * `refresh`) fetched now with its login and saved. Buttons:
  * previous/next day, refresh (DREP!_<day>_<who>), other day, 🔀 when
  * `canSwitch`, BACK.
  */
-export async function dayReportScreen(group, cfg, who, day, { refresh = false, canSwitch = false } = {}) {
+export async function dayReportScreen(group, who, day, { refresh = false, canSwitch = false } = {}) {
   const todayKey = dayKey(today());
   if (!parseDayKey(day) || day > todayKey) day = todayKey;
   const tok = subjectToken(who.key);
   const many = who.kind === 'group';
-  let row = refresh ? null : await savedReport(cfg.loginId, day, who, { whole: true });
+  let row = refresh ? null : await savedReport(day, who, { whole: true });
   if (!row) {
-    const login = await getLogin(cfg.loginId, { secret: true });
-    if (!login) return { text: '⚠️ Login របស់ក្រុមនេះត្រូវបានលុប។', reply_markup: { inline_keyboard: [[btn('⬅️ ត្រឡប់ក្រោយ', 'BACK')]] } };
-    row = many ? await groupReport(login, day, who, { refresh }) : await fetchReport(login, day, who);
+    const login = many ? null : await getLogin(who.loginId, { secret: true });
+    if (!many && !login) return { text: '⚠️ Login របស់ក្រុមនេះត្រូវបានលុប។', reply_markup: { inline_keyboard: [[btn('⬅️ ត្រឡប់ក្រោយ', 'BACK')]] } };
+    row = many ? await groupReport(day, who, { refresh }) : await fetchReport(login, day, who);
     who = row.who ?? who;
   }
   const d = parseDayKey(day);
@@ -813,7 +833,7 @@ export async function dayReportScreen(group, cfg, who, day, { refresh = false, c
   const nav = [btn(`◀ ${dm(prev)}`, `DREP_${prev}_${tok}`)];
   if (next <= todayKey) nav.push(btn(`${dm(next)} ▶`, `DREP_${next}_${tok}`));
   return {
-    ...formatReport(group, row, await savedReport(cfg.loginId, prev, who, { whole: true }), who),
+    ...formatReport(group, row, await savedReport(prev, who, { whole: true }), who),
     parse_mode: 'HTML',
     reply_markup: {
       inline_keyboard: [

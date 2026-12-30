@@ -15,7 +15,8 @@ export default async function (input, ctx) {
   const groups = await Promise.all(mine.map(async ({ group }) => {
     const config = await dailyConfig(group.id);
     // Following someone else's login: shown, but only a super admin can change it.
-    const locked = !!config.loginId && config.loginId !== login.id && !ownsLogin(role, user, await getLogin(config.loginId));
+    const others = await Promise.all(config.loginIds.filter((id) => id !== login.id).map((id) => getLogin(id)));
+    const locked = others.some((l) => !ownsLogin(role, user, l));
     return { tgId: group.tgId, name: group.name ?? String(group.tgId), config, locked };
   }));
   const people = (await loginsOverview({ ownerId: role === 'super' ? null : user.id })).find((l) => l.id === login.id)?.people ?? [];

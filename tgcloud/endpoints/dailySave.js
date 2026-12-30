@@ -1,6 +1,6 @@
 // Saves a group's lottery report settings (super admins; managers of the
 // group, with their own logins): on/off, and which
-// login, and which members and agents under it, it follows.
+// members and agents, under which logins, it follows.
 
 import { EndpointError } from 'sdk';
 import { checkDaily, dailyConfig, peopleNames, saveDailyConfig } from '../lib/daily.js';
@@ -16,9 +16,9 @@ export default async function (input, ctx) {
   if (error) throw new EndpointError(`Check the ${error} field.`, { code: 'BAD_FIELD', field: error });
   // A manager: only their own logins, and not over a group set to someone else's.
   if (as === 'manager') {
-    const current = (await dailyConfig(group.id)).loginId;
-    if (current && !ownsLogin(as, user, await getLogin(current))) throw new EndpointError('This group follows another admin’s login.', { code: 'FORBIDDEN' });
-    if (values.loginId && !ownsLogin(as, user, await getLogin(values.loginId))) throw new EndpointError('Check the member field.', { code: 'BAD_FIELD', field: 'member' });
+    const owns = async (ids) => (await Promise.all(ids.map((id) => getLogin(id)))).every((l) => ownsLogin(as, user, l));
+    if (!(await owns((await dailyConfig(group.id)).loginIds))) throw new EndpointError('This group follows another admin’s login.', { code: 'FORBIDDEN' });
+    if (!(await owns(values.loginIds))) throw new EndpointError('Check the member field.', { code: 'BAD_FIELD', field: 'member' });
   }
   try {
     await saveDailyConfig(group.id, values);

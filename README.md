@@ -61,7 +61,7 @@ A web app inside Telegram for admins (`webapp/`, Vite + React), hosted by Telegr
 
 ## 📥 Lottery report (logins with schedules; groups follow members and agents)
 
-Data comes from the lottery API through **🔑 logins**, and each group follows **one or more members and agents** (up to 30) under one login.
+Data comes from the lottery API through **🔑 logins**, and each group follows **one or more members and agents** (up to 30), from one or more logins.
 
 **🔑 Logins** (super admins, Mini App **⚙️ ការកំណត់**): add as many as needed. Each has:
 

@@ -17,7 +17,7 @@ async function lottery30(group, range) {
   const cfg = await dailyConfig(group.id);
   if (!lotteryOn(cfg)) return null;
   try {
-    const r = await lotteryRange({ id: cfg.loginId }, await groupSubject(cfg), daysOf(range.start, range.end), { saved: true });
+    const r = await lotteryRange(await groupSubject(cfg), daysOf(range.start, range.end), { saved: true });
     return { wl: r.report.total.wl, send: r.send.total.wl, final: r.final, live: !!(r.report.today || r.send.today) };
   } catch (e) {
     console.error('group list lottery', group.tgId, e.message);

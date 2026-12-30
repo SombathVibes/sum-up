@@ -67,7 +67,7 @@ export async function checkBigDays() {
       const cfg = await dailyConfig(row.groupId);
       if (!lotteryOn(cfg)) continue;
       const who = await groupSubject(cfg);
-      const final = snapshotWinLose(await savedReport(cfg.loginId, day, who));
+      const final = snapshotWinLose(await savedReport(day, who));
       if (final === null || Math.abs(final) < row.alertAmount) continue;
       await db.update(groupAutoSend).set({ alertedDay: day }).where(eq(groupAutoSend.groupId, row.groupId)).run();
       await tell(row.setBy, `${final < 0 ? '🔻' : '🔺'} 🏪 ${group?.name ?? row.groupId} · ${subjectLabel(who)}\nថ្ងៃនេះ ៛${riel(final)} — លើស ±៛${riel(row.alertAmount)} ដែលបានកំណត់។`);

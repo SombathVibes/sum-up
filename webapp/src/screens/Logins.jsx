@@ -288,21 +288,24 @@ function LinkGroups({ login, onClose, onChanged }) {
 
   if (error) return <p className="error small">{error.message}</p>;
   if (!data) return <SkeletonCard lines={3} />;
-  const options = peopleOf(data.people);
-  const link = (g, people) => {
-    const config = { enabled: people.length > 0, loginId: people.length ? login.id : 0, people };
+  const options = peopleOf(data.people, { loginId: login.id });
+  const follows = (g) => g.config.enabled && g.config.loginIds.includes(login.id);
+  const link = (g, picks) => {
+    // Those it follows under other logins stay.
+    const people = [...(g.config.enabled ? g.config.people.filter((p) => p.loginId !== login.id) : []), ...picks];
+    const config = { enabled: people.length > 0, people };
     setBusy(g.tgId);
     call('dailySave', { groupId: g.tgId, config })
       .then((r) => {
         setData({ ...data, groups: data.groups.map((x) => (x.tgId === g.tgId ? { ...x, config: r.config } : x)) });
         setPicked((p) => ({ ...p, [g.tgId]: undefined }));
-        setNotes((n) => ({ ...n, [g.tgId]: people.length ? '✅ បានភ្ជាប់' : '⏸ បានបិទ' }));
+        setNotes((n) => ({ ...n, [g.tgId]: picks.length ? '✅ បានភ្ជាប់' : '⏸ បានបិទ' }));
         onChanged?.();
       })
       .catch((e) => setNotes((n) => ({ ...n, [g.tgId]: `⚠️ ${e.parameters?.field === 'people' ? 'ជ្រើសច្រើនពេក — យ៉ាងច្រើន 30 នាក់' : e.message}` })))
       .finally(() => setBusy(null));
   };
-  const linked = data.groups.filter((g) => g.config.enabled && g.config.loginId === login.id).length;
+  const linked = data.groups.filter(follows).length;
 
   return (
     <div className="links">
@@ -314,9 +317,9 @@ function LinkGroups({ login, onClose, onChanged }) {
       {!options.length && <p className="muted small">⚠️ Login នេះមិនទាន់មានសមាជិក — ចុច «🔄 ពិនិត្យ»។</p>}
       {!data.groups.length && <p className="muted small">មិនទាន់មានក្រុមដែលអ្នកគ្រប់គ្រងទេ។</p>}
       {data.groups.map((g) => {
-        const mineNow = g.config.enabled && g.config.loginId === login.id;
+        const mineNow = follows(g);
         const best = suggest(g.name, options);
-        const now = mineNow ? g.config.people : [];
+        const now = mineNow ? g.config.people.filter((p) => p.loginId === login.id) : [];
         const value = picked[g.tgId] ?? (mineNow ? now : best ? [personOf(best)] : []);
         const codes = (list) => list.map((p) => p.code).sort().join();
         return (

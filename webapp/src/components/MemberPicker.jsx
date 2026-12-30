@@ -32,7 +32,7 @@ export const peopleOf = (agents, more = {}) => agents.flatMap((a) => [
 ]);
 
 /** An option as it's saved. */
-export const personOf = ({ kind, code, name, agentCode }) => ({ kind, code, name, agentCode });
+export const personOf = ({ kind, code, name, agentCode, loginId }) => ({ kind, code, name, agentCode, loginId });
 
 /** 'a, b, c +2' */
 export function peopleNames(people, max = 3) {
@@ -40,7 +40,7 @@ export function peopleNames(people, max = 3) {
   return people.length > max ? `${names} +${people.length - max}` : names;
 }
 
-/** options: peopleOf's; value: the picked people; onChange(people, the option just added, if one was). */
+/** options: peopleOf's (each with its loginId); value: the picked people; onChange(people). */
 export default function MemberPicker({ options, value, suggested = null, onChange }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -52,7 +52,7 @@ export default function MemberPicker({ options, value, suggested = null, onChang
   const toggle = (m) => {
     if (has(m.code)) return remove(m.code);
     const rest = m.kind === 'agent' ? value.filter((p) => p.agentCode !== m.code) : value;
-    return onChange([...rest, personOf(m)], m);
+    return onChange([...rest, personOf(m)]);
   };
   return (
     <div className="picker">

@@ -1,5 +1,5 @@
 // 🎰 A group's lottery report (one of its settings pages): the members and
-// agents the group follows, picked from those saved under one 🔑 login, and an
+// agents the group follows, picked from those saved under the 🔑 logins, and an
 // on/off switch. In the group, people see only these, together or one by one.
 // `data` is dailyGet's answer (GroupSettings.jsx).
 
@@ -31,17 +31,11 @@ export default function Daily({ group, data, onSaved, onLogins }) {
   }
 
   const set = (patch) => { setForm({ ...form, ...patch }); setNote(null); setError(null); };
-  // Every agent and member under every login; once someone is picked, only
-  // that login's (a group follows one login).
+  // Every agent and member under every login.
   const many = data.logins.length > 1;
   const everyone = data.logins.flatMap((l) => peopleOf(l.people, { loginId: l.id, login: many ? `🔑 ${l.username}` : null }));
-  const options = form.people.length ? everyone.filter((p) => p.loginId === form.loginId) : everyone;
   // Picking the first one is what turns it on, removing the last one off; 💾 saves it all together.
-  const change = (people, added) => set({
-    people,
-    enabled: people.length > 0 && (form.people.length ? form.enabled : true),
-    loginId: people.length ? added?.loginId ?? form.loginId : 0,
-  });
+  const change = (people) => set({ people, enabled: people.length > 0 && (form.people.length ? form.enabled : true) });
   const save = () => {
     setBusy(true);
     call('dailySave', { groupId: group.tgId, config: form })
@@ -67,8 +61,7 @@ export default function Daily({ group, data, onSaved, onLogins }) {
       <section className="card">
         <strong>① ជ្រើសសមាជិក ឬភ្នាក់ងារ (បានច្រើននាក់)</strong>
         <p className="muted small">ក្នុងក្រុម គេឃើញតែរបាយការណ៍របស់អ្នកដែលបានជ្រើស — សរុបរួមគ្នា ឬម្នាក់ៗ។ 🧑‍💼 ភ្នាក់ងារ រួមទាំងសមាជិកទាំងអស់របស់គេ។ ⭐ = ឈ្មោះស្រដៀងឈ្មោះក្រុម។</p>
-        <MemberPicker options={options} value={form.people} suggested={suggest(group.name, options)} onChange={change} />
-        {many && form.people.length > 0 && <p className="muted small">ក្រុមមួយប្រើ Login តែមួយ — ដកអ្នកទាំងអស់ចេញ ដើម្បីជ្រើសពី Login ផ្សេង។</p>}
+        <MemberPicker options={everyone} value={form.people} suggested={suggest(group.name, everyone)} onChange={change} />
       </section>
       <section className="card">
         <div className="row">

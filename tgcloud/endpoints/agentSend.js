@@ -14,10 +14,10 @@ import { getLogin } from '../lib/logins.js';
 export default async function (input, ctx) {
   const { user, group } = await requireGroup(ctx, input.groupId, 'manage');
   const cfg = await dailyConfig(group.id);
-  const login = cfg.loginId ? await getLogin(cfg.loginId, { secret: true }) : null;
-  if (!login) throw new EndpointError('ក្រុមនេះមិនទាន់មាន Login ឆ្នោតទេ។', { code: 'NO_LOGIN' });
+  if (!cfg.loginId) throw new EndpointError('ក្រុមនេះមិនទាន់មាន Login ឆ្នោតទេ។', { code: 'NO_LOGIN' });
   const agent = await getAgent(Number(input.agentId));
-  if (!agent || agent.loginId !== login.id) throw new EndpointError('Unknown agent.', { code: 'BAD_AGENT' });
+  const login = cfg.loginIds.includes(agent?.loginId) ? await getLogin(agent.loginId, { secret: true }) : null;
+  if (!login) throw new EndpointError('Unknown agent.', { code: 'BAD_AGENT' });
 
   // Both cover the same days as the bot's own buttons: this month and the two before.
   const span = imageDays();

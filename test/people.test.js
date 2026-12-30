@@ -49,17 +49,17 @@ await db.insert(schema.lotteryLogins).values({ username: 'demo', password: 'x', 
 for (const a of AGENTS) await db.insert(schema.agents).values({ loginId: 1, userCode: a.code, username: a.name, members: JSON.stringify(a.members.map(([userCode, username]) => ({ userCode, username, nickname: '' }))) }).run();
 const login = await getLogin(1, { secret: true });
 
-const member = (code, agentCode, name = '') => ({ kind: 'member', code, name, agentCode });
-const agent = (code, name = '') => ({ kind: 'agent', code, name, agentCode: code });
+const member = (code, agentCode, name = '', loginId = 1) => ({ kind: 'member', code, name, agentCode, loginId });
+const agent = (code, name = '', loginId = 1) => ({ kind: 'agent', code, name, agentCode: code, loginId });
 const check = (people, more) => daily.checkDaily({ enabled: true, loginId: 1, people, ...more });
 
 // Settings: checked, no one twice, a picked agent takes in its members.
 assert.equal(check([]).error, 'member');
 assert.equal(check([member('x', '100')]).error, 'member');
-assert.equal(check([member('11', '100')], { loginId: 0 }).error, 'member');
+assert.equal(check([member('11', '100', '', 0)]).error, 'member');
 assert.equal(check(Array.from({ length: 31 }, (_, i) => member(String(i), '9'))).error, 'people');
 assert.deepEqual(check([member('11', '100'), agent('100'), member('21', '200'), member('21', '200')]).values.people.map((p) => p.code), ['100', '21']);
-assert.deepEqual(daily.checkDaily({ enabled: false, loginId: 1, people: [] }).values, { enabled: false, loginId: 0, people: [] });
+assert.deepEqual(daily.checkDaily({ enabled: false, loginId: 1, people: [] }).values, { enabled: false, loginId: 0, loginIds: [], people: [] });
 
 // A group saved before there could be several keeps its one member.
 await db.insert(schema.groupLotterySettings).values({ groupId: g.id, enabled: true, loginId: 1, memberCode: '11', memberName: 'memA1', agentCode: '100' }).run();
@@ -77,26 +77,26 @@ assert.equal(daily.subjectLabel(who), '👥 2 នាក់: memA1, agentB');
 const C = 11 + 43;
 
 // Totals: together and each one's part.
-const t = await subjectTotals(login, who, [PAST]);
+const t = await subjectTotals(who, [PAST]);
 assert.deepEqual([t.report.commissionKhr, t.report.winLoseAmountKhr, t.send.winLoseAmountKhr], [2000 * C, 1800 * C, 80 * C]);
 assert.deepEqual(t.people.map((p) => p.report.commissionKhr), [2000 * 11, 2000 * 43]);
 // Someone whose agent is gone: an error with the name, not a short total.
-await assert.rejects(subjectTotals(login, { ...who, people: [...who.people, { kind: 'member', key: '9', code: '9', name: 'lost', agentCode: '900' }] }, [PAST]), /lost/);
+await assert.rejects(subjectTotals({ ...who, people: [...who.people, { kind: 'member', key: '9', code: '9', name: 'lost', agentCode: '900', loginId: 1 }] }, [PAST]), /lost/);
 
 // The by-draw report: fetched in one call per level (and 📤), then read back.
 calls.length = 0;
-const screen = await daily.dayReportScreen(g, cfg, who, TODAY, { canSwitch: true });
+const screen = await daily.dayReportScreen(g, who, TODAY, { canSwitch: true });
 assert.equal(calls.filter((c) => c.startsWith('report/daily-report')).length, 4);
 const riel = (n) => n.toLocaleString('en-US');
 for (const text of [`៛${riel(1720 * C)}`, `ចាក់ ៛${riel(2000 * C)}`, 'memA1', 'agentB', riel(1720 * 11), riel(1720 * 43), '👤 40%']) assert.ok(screen.text.includes(text), text);
 assert.equal((screen.text.match(/4:30/g) ?? []).length, 2); // draws merged: one row each for the report and 📤
 calls.length = 0;
-await daily.dayReportScreen(g, cfg, who, TODAY);
+await daily.dayReportScreen(g, who, TODAY);
 assert.equal(calls.length, 0);
-assert.deepEqual([...await daily.reportDays(1, PAST, TODAY, who)], [TODAY]);
+assert.deepEqual([...await daily.reportDays(PAST, TODAY, who)], [TODAY]);
 
 // Today in the Mini App card: live by-draw numbers, the parts adding up to the total.
-const live = await lotteryRange(login, who, [PAST, TODAY]);
+const live = await lotteryRange(who, [PAST, TODAY]);
 assert.equal(live.final, 2 * 1720 * C);
 assert.deepEqual(live.people.map((p) => p.final), [2 * 1720 * 11, 2 * 1720 * 43]);
 const range = { groupId: -1, from: PAST, to: TODAY };
@@ -107,9 +107,9 @@ assert.equal((await groupLottery({ ...range, who: '12' }, ctx)).final.wl, 2 * 17
 
 // One level failing: the others still show, and it says who is missing.
 down.add('agent');
-const part = await daily.dayReportScreen(g, cfg, who, '2026-12-14');
+const part = await daily.dayReportScreen(g, who, '2026-12-14');
 assert.ok(part.text.includes(`៛${riel(1720 * 11)}`) && part.text.includes('មិនរួមបញ្ចូល') && part.text.includes('agentB'));
-assert.equal(await daily.savedReport(1, '2026-12-14', who, { whole: true }), undefined);
+assert.equal(await daily.savedReport('2026-12-14', who, { whole: true }), undefined);
 down.clear();
 
 // Buttons, tapped by an ordinary person in the group.
@@ -141,12 +141,49 @@ const run = await runLogin(login, TODAY);
 assert.deepEqual(run.reports.map((r) => [r.subject, r.ok]), [['', true], ['200', true]]);
 
 // A login that is an agent itself: the agent and its members can be picked.
-await db.insert(schema.lotteryLogins).values({ username: 'agentB', password: 'x', baseUrl: 'https://lotto.test/api', token: tokenFor({ userCode: '200', userRole: 'agent', username: 'agentB', nickname: 'B' }) }).run();
+await db.insert(schema.lotteryLogins).values({ username: 'agentB', password: 'x', baseUrl: 'https://lotto.test/api', token: tokenFor({ userCode: '200', userRole: 'agent', username: 'agentB', nickname: 'សំណាង B' }) }).run();
 await memberOptions(await getLogin(2, { secret: true }));
 const [own] = (await loginsOverview()).filter((l) => l.id === 2);
-assert.deepEqual(own.people.map((a) => [a.agent, a.agentCode, a.agentNick, a.members.map((m) => m.username)]), [['agentB', '200', 'B', ['memB1', 'memB2']]]);
+assert.deepEqual(own.people.map((a) => [a.agent, a.agentCode, a.agentNick, a.members.map((m) => m.username)]), [['agentB', '200', 'សំណាង B', ['memB1', 'memB2']]]);
 // A login above the agents still lists only those under it.
 assert.deepEqual((await memberOptions(login)).map((a) => a.agent), ['agentA', 'agentB']);
 const ownRun = await runLogin(await getLogin(2, { secret: true }), TODAY);
 assert.deepEqual([ownRun.agents.error, ownRun.members.error, ownRun.totalsError], [null, null, null]);
+
+// People under different logins in one group: an agent from each, added up.
+await dailySave({ groupId: -1, config: { enabled: true, people: [agent('100', 'agentA', 1), agent('200', 'agentB', 2)] } }, ctx);
+cfg = await daily.dailyConfig(g.id);
+assert.deepEqual(cfg.loginIds, [1, 2]);
+who = await daily.groupSubject(cfg);
+await db.delete(schema.drawReports).run();
+const both = await daily.dayReportScreen(g, who, TODAY);
+assert.ok(both.text.includes(`៛${riel(1720 * 66)}`) && both.text.includes(riel(1720 * 23)) && both.text.includes(riel(1720 * 43)));
+assert.deepEqual((await db.select().from(schema.drawReports).all()).map((r) => [r.loginId, r.subject, r.ok]).sort(), [[1, '100', true], [2, '200', true]]);
+const sums = await subjectTotals(who, ['2026-12-13', PAST]);
+assert.deepEqual([sums.report.commissionKhr, sums.perDay.map((d) => d.report.commissionKhr), sums.people.map((p) => p.report.commissionKhr)], [2 * 2000 * 66, [2000 * 66, 2000 * 66], [2 * 2000 * 23, 2 * 2000 * 43]]);
+assert.equal((await lotteryRange(who, [PAST, TODAY])).final, 2 * 1720 * 66);
+assert.equal((await lotteryRange(who, [PAST, TODAY], { saved: true })).final, 2 * 1720 * 66);
+assert.equal((await groupLottery({ ...range, who: '200' }, ctx)).final.wl, 2 * 1720 * 43); // the second login's, alone
+assert.ok((await tap('TOTNOW_g')).text.includes(riel(1720 * 66)));
+assert.ok((await tap('DREP!_2026-12-16_200')).text.includes(riel(1720 * 43)));
+// 📤 / 📊: both logins' agents can be picked.
+const dailyGet = (await im('tgcloud/endpoints/dailyGet.js')).default;
+assert.deepEqual((await dailyGet({ groupId: -1 }, ctx)).agents.map((a) => a.username), ['agentA', 'agentB', 'agentB']);
+// A manager with only one of the logins sees the group locked and can't change it.
+await db.insert(schema.admins).values({ userId: 50, name: 'M', addedBy: 1 }).run();
+await db.insert(schema.adminGroups).values({ userId: 50, groupId: g.id, role: 'manage' }).run();
+await db.update(schema.lotteryLogins).set({ ownerId: 50 }).run();
+const manager = { initData: { user: { id: 50, first_name: 'M' } } };
+assert.equal((await dailyGet({ groupId: -1 }, manager)).locked, false);
+const { eq } = await im(SDK['sdk/db']);
+await db.update(schema.lotteryLogins).set({ ownerId: 0 }).where(eq(schema.lotteryLogins.id, 2)).run();
+assert.equal((await dailyGet({ groupId: -1 }, manager)).locked, true);
+await assert.rejects(dailySave({ groupId: -1, config: { enabled: true, people: [agent('100', 'agentA', 1)] } }, manager), /another admin/);
+// A login deleted: only its people go; the last one switches the group off.
+await daily.dropLoginFromGroups(1);
+cfg = await daily.dailyConfig(g.id);
+assert.deepEqual([cfg.enabled, cfg.loginId, cfg.people.map((p) => p.code)], [true, 2, ['200']]);
+await daily.dropLoginFromGroups(2);
+cfg = await daily.dailyConfig(g.id);
+assert.deepEqual([cfg.enabled, cfg.loginId, cfg.people], [false, 0, []]);
 console.log('PEOPLE OK');

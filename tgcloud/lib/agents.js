@@ -22,7 +22,7 @@ import { and, asc, eq, gte, lt, lte } from 'sdk/db';
 import { agentDailyTotals, agents } from '../schema.js';
 import { addDays, dayKey, now, parseDayKey, startOf, today } from './dates.js';
 import { groupsOfLogin } from './daily.js';
-import { listLogins, loginUser, openSession } from './logins.js';
+import { getLogin, listLogins, loginUser, openSession } from './logins.js';
 import { copyExcelForGroup } from './gdrive.js';
 import { getSetting, setSetting } from './store.js';
 import { counted, memberHtml, memberValues, sheetHtml, sheetValues } from './sheetimage.js';
@@ -102,6 +102,9 @@ async function listUsers(json, userCode, level) {
 // ---------------------------------------------------------------- agents of a login
 export const loginAgents = (loginId) => db.select().from(agents)
   .where(eq(agents.loginId, loginId)).orderBy(asc(agents.username)).all();
+
+/** The agents under several logins (a group's), [] when none. */
+export const agentsOfLogins = async (loginIds) => (await Promise.all(loginIds.map(loginAgents))).flat();
 
 export const getAgent = (id) => db.select().from(agents).where(eq(agents.id, id)).get();
 
@@ -501,7 +504,38 @@ function adder({ people, of }) {
  * the matching members' rows, so everyone/an agent is all its members.
  * Returns { report, send, perDay: [{ day, report, send }], people, missing, error }.
  */
-export async function subjectTotals(login, who, days, { refresh = false, savedFirst = false, budgetMs = 12000 } = {}) {
+export async function subjectTotals(who, days, opts) {
+  return addLogins(who, async (part) => {
+    const login = await getLogin(part.loginId, { secret: true });
+    if (!login) throw new Error('The lottery login was deleted.');
+    return loginTotals(login, part, days, opts);
+  });
+}
+
+/** Runs `totals` for each login a subject's people are under, at once, and adds the results up. */
+async function addLogins(who, totals) {
+  const ids = who.kind === 'group' ? [...new Set(who.people.map((p) => p.loginId))] : [who.loginId];
+  const all = await Promise.all(ids.map((loginId) => totals(who.kind === 'group' ? { ...who, loginId, people: who.people.filter((p) => p.loginId === loginId) } : who)));
+  if (all.length === 1) return all[0];
+  const byDay = new Map();
+  for (const d of all.flatMap((r) => r.perDay)) {
+    const one = byDay.get(d.day) ?? { day: d.day, report: null, send: null };
+    for (const f of ['report', 'send']) if (d[f]) one[f] = addInto(one[f] ?? ZERO(), d[f]);
+    byDay.set(d.day, one);
+  }
+  const sum = (f) => all.reduce((n, r) => addInto(n, r[f]), ZERO());
+  const each = new Map(all.flatMap((r) => r.people).map((p) => [p.who, p]));
+  return {
+    report: sum('report'), send: sum('send'),
+    perDay: [...byDay.values()].sort((x, y) => x.day.localeCompare(y.day)),
+    people: who.people.map((p) => each.get(p)), // in the order they were picked
+    missing: Math.max(...all.map((r) => r.missing)),
+    error: all.find((r) => r.error)?.error ?? null,
+  };
+}
+
+/** subjectTotals for people under one login (with secret). */
+async function loginTotals(login, who, days, { refresh = false, savedFirst = false, budgetMs = 12000 } = {}) {
   const rows = rowsOf(who);
   const has = (list, code) => list.some((a) => a.userCode === code);
   let list = await loginAgents(login.id);
@@ -527,11 +561,13 @@ export async function subjectTotals(login, who, days, { refresh = false, savedFi
 /**
  * subjectTotals from saved rows only, with no API call (the Mini App's group
  * list, which shows every group at once): days not saved yet count as nothing.
- * Takes the login's id. Same shape: { report, send, perDay, missing: 0, error: null }.
+ * Same shape: { report, send, perDay, missing: 0, error: null }.
  */
-export async function savedSubjectTotals(loginId, who, days) {
+export const savedSubjectTotals = (who, days) => addLogins(who, (part) => savedLoginTotals(part, days));
+
+async function savedLoginTotals(who, days) {
   const rows = rowsOf(who);
-  const list = await loginAgents(loginId);
+  const list = await loginAgents(who.loginId);
   const wanted = rows.codes ? list.filter((a) => rows.codes.has(a.userCode)) : list;
   const sorted = [...days].sort();
   const sum = adder(rows);
@@ -653,17 +689,21 @@ const btn = (text, callback_data) => ({ text, callback_data });
 const KH_MONTHS = ['មករា', 'កុម្ភៈ', 'មីនា', 'មេសា', 'ឧសភា', 'មិថុនា', 'កក្កដា', 'សីហា', 'កញ្ញា', 'តុលា', 'វិច្ឆិកា', 'ធ្នូ'];
 const monthLabel = (month) => `${KH_MONTHS[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`;
 
-/** XL: the agents under the group's login (found through the API the first time); XLSYNC refreshes them. */
-export async function agentListScreen(login, { refresh = false } = {}) {
-  let list = await loginAgents(login.id);
+/** XL: the agents under the group's logins (found through the API the first time); XLSYNC refreshes them. */
+export async function agentListScreen(logins, { refresh = false } = {}) {
+  const list = [];
   let note = '';
-  if (refresh || !list.length) {
-    try {
-      list = await syncAgents(login);
-      note = refresh ? '\n✅ បានទាញបញ្ជីថ្មី' : '';
-    } catch (e) {
-      note = `\n⚠️ ${e.message}`;
+  for (const login of logins) {
+    let mine = await loginAgents(login.id);
+    if (refresh || !mine.length) {
+      try {
+        mine = await syncAgents(login);
+        if (refresh && !note) note = '\n✅ បានទាញបញ្ជីថ្មី';
+      } catch (e) {
+        note = `\n⚠️ ${login.username}: ${e.message}`;
+      }
     }
+    list.push(...mine);
   }
   const rows = list.map((a) => [btn(`👤 ${a.username}`, `XLA_${a.id}`)]);
   rows.push([btn('🔄 ទាញបញ្ជីថ្មី', 'XLSYNC'), btn('⬅️ ត្រឡប់ក្រោយ', 'BACK')]);

@@ -143,7 +143,7 @@ async function handle(query) {
     if (type && !type[1] && mine.kind === 'group') return showScreen(groupPicker(mine, { target: (t) => `DRTYPE_${t}`, back: 'BACK' }));
     if (type) return showScreen(typePicker(await whoOf(type[1]), { canSwitch }));
     if (/^(DRWHO|TOTWHO|WHOSYNC)/.test(key)) {
-      if (!canSwitch) return showScreen(await dayPicker(cfg, mine));
+      if (!canSwitch) return showScreen(await dayPicker(mine));
       if (!anyone) {
         const day = /^DRWHO_(\d{4}-\d\d-\d\d)$/.exec(key)?.[1];
         const target = key === 'TOTWHO' ? (t) => `TOTNOW_${t}` : (t) => (day ? `DREP_${day}_${t}` : `DRTYPE_${t}`);
@@ -175,7 +175,7 @@ async function handle(query) {
         await waiting; // the '⏳' edit must land before the answer, not after
       };
       try {
-        const screen = await totalsScreen(group, login, who, key, { refresh, canSwitch });
+        const screen = await totalsScreen(who, key, { refresh, canSwitch });
         await settle();
         return showScreen(screen);
       } catch (e) {
@@ -186,11 +186,11 @@ async function handle(query) {
     }
     if (key === 'DREPORT' || key.startsWith('DRWK_')) {
       const [, page, tok] = /^DRWK_(\d+)(?:_(a|g|\d{1,20}))?$/.exec(key) ?? [];
-      return showScreen(await dayPicker(cfg, await whoOf(tok), Number(page) || 0, { canSwitch }));
+      return showScreen(await dayPicker(await whoOf(tok), Number(page) || 0, { canSwitch }));
     }
     const [, bang, day, tok] = /^DREP(!?)_(\d{4}-\d\d-\d\d)(?:_(a|g|\d{1,20}))?$/.exec(key) ?? [];
-    if (!day) return showScreen(await dayPicker(cfg, mine, 0, { canSwitch }));
-    return showScreen(await dayReportScreen(group, cfg, await whoOf(tok), day, { refresh: !!bang, canSwitch }));
+    if (!day) return showScreen(await dayPicker(mine, 0, { canSwitch }));
+    return showScreen(await dayReportScreen(group, await whoOf(tok), day, { refresh: !!bang, canSwitch }));
   };
 
   try {
@@ -347,19 +347,21 @@ async function handle(query) {
     }
 
     // 📊 Agent Excel (private admin panel only, checked above): XL lists the agents
-    // under the group's login, XLSYNC refreshes them, XLA_<id> picks a month,
+    // under the group's logins, XLSYNC refreshes them, XLA_<id> picks a month,
     // XLM_<id>_<YYYY-MM> builds it and sends it to that private chat.
     if (key === 'XL' || key === 'XLSYNC' || /^XL[AMXID]_/.test(key)) {
       const cfg = await dailyConfig(group.id);
-      const login = cfg.loginId ? await getLogin(cfg.loginId, { secret: true }) : null;
+      const logins = (await Promise.all(cfg.loginIds.map((id) => getLogin(id, { secret: true })))).filter(Boolean);
       // 🛠 this group's managers (and super admins): its login's agents, whoever
       // added the login; otherwise only someone who added it themselves.
-      if (login && !manager && !ownsLogin(await loginRole(query.from), query.from, login)) return refuse('🔒 Login នេះជារបស់អ្នកគ្រប់គ្រងផ្សេង។');
-      if (!login) return show('⚠️ ក្រុមនេះមិនទាន់មាន Login ឆ្នោតទេ។', { reply_markup: { inline_keyboard: [[{ text: '⬅️ ត្រឡប់ក្រោយ', callback_data: 'BACK' }]] } });
-      if (key === 'XL' || key === 'XLSYNC') return showScreen(await agentListScreen(login, { refresh: key === 'XLSYNC' }));
+      const own = manager ? null : await loginRole(query.from);
+      if (!manager && logins.some((l) => !ownsLogin(own, query.from, l))) return refuse('🔒 Login នេះជារបស់អ្នកគ្រប់គ្រងផ្សេង។');
+      if (!logins.length) return show('⚠️ ក្រុមនេះមិនទាន់មាន Login ឆ្នោតទេ។', { reply_markup: { inline_keyboard: [[{ text: '⬅️ ត្រឡប់ក្រោយ', callback_data: 'BACK' }]] } });
+      if (key === 'XL' || key === 'XLSYNC') return showScreen(await agentListScreen(logins, { refresh: key === 'XLSYNC' }));
       const [, kind, id, month, day] = /^XL([AMXID])_(\d+)(?:_(\d{4}-\d\d)(?:-(\d\d))?)?$/.exec(key) ?? [];
       const agent = id && (await getAgent(Number(id)));
-      if (!agent || agent.loginId !== login.id) return showScreen(await agentListScreen(login));
+      const login = logins.find((l) => l.id === agent?.loginId);
+      if (!login) return showScreen(await agentListScreen(logins));
       if (kind === 'A' || kind === 'X') await dropAlbum(chatId, messageId);
       if (kind === 'A') return showScreen(agentChoiceScreen(agent));
       if (kind === 'X' || (kind === 'M' && !month)) return showScreen(monthScreen(agent));
@@ -436,7 +438,7 @@ async function handle(query) {
         // 📊 Excel / 🖼 only in the private panel, for groups that follow a login:
         // this group's 🛠 managers (and super admins), or whoever added the login.
         const excel = !!scopedId && !!cfg.loginId
-          && (manager || ownsLogin(await loginRole(query.from), query.from, await getLogin(cfg.loginId)));
+          && (manager || await ownsAll(query.from, cfg.loginIds));
         const lottery = lotteryOn(cfg);
         const { inline_keyboard } = menuKeyboard(manager, status, lottery, excel);
         // In the private panel: the group's name on top, and a way back to all groups.
@@ -531,6 +533,13 @@ const menu = ({ text, reply_markup }) => [text, { reply_markup }];
 
 /** How long 💰 totals may take before '⏳' shows (they fetch missing days). */
 const SLOW_MS = 1500;
+
+/** Whether someone added every one of these logins themselves. */
+async function ownsAll(user, loginIds) {
+  const role = await loginRole(user);
+  return (await Promise.all(loginIds.map((id) => getLogin(id)))).every((l) => ownsLogin(role, user, l));
+}
+
 
 /** Buttons of the 📥 lottery report and its 💰 totals (see `lottery` in the handler). */
 const LOTTERY_KEY = /^(DRTYPE|DRNOW|TOTNOW|DREPORT|DRWK_|DREP!?_|DRWHO|TOT$|TOT_|TOTWHO|WHOSYNC)/;

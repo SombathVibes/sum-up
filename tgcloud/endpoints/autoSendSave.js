@@ -4,7 +4,7 @@
 
 import { EndpointError } from 'sdk';
 import { logActivity } from '../lib/activity.js';
-import { loginAgents } from '../lib/agents.js';
+import { agentsOfLogins } from '../lib/agents.js';
 import { autoSendConfig, checkAutoSend, saveAutoSend } from '../lib/autosend.js';
 import { dailyConfig } from '../lib/daily.js';
 import { requireGroup } from '../lib/endpoint.js';
@@ -13,7 +13,7 @@ export default async function (input, ctx) {
   const { user, group } = await requireGroup(ctx, input.groupId, 'manage');
   const cfg = await dailyConfig(group.id);
   if (!cfg.loginId) throw new EndpointError('Link a lottery login to this group first.', { code: 'NO_LOGIN' });
-  const allowed = new Set((await loginAgents(cfg.loginId)).map((a) => a.id));
+  const allowed = new Set((await agentsOfLogins(cfg.loginIds)).map((a) => a.id));
   const { values, error } = checkAutoSend(input.autoSend ?? {}, allowed);
   if (error) throw new EndpointError(`Check the ${error} field.`, { code: 'BAD_FIELD', field: error });
   await saveAutoSend(group.id, values, user.id);
