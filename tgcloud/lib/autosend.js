@@ -64,12 +64,13 @@ async function tell(userId, text) {
   await api.sendMessage({ chat_id: userId, text: text.slice(0, 4000) }).catch((e) => console.error('auto-send notice', userId, e?.message ?? e));
 }
 
-/** One agent's `day` into a chat: the 🖼 album and/or its month's 📊 Excel. Returns problems ([] when all went); onProgress({ done, total }): an Excel with days still to fetch. */
+/** One agent's `day` into a chat: the 🖼 album and/or its month's 📊 Excel. Returns problems ([] when all went); onProgress({ done, total }): days still to fetch first. */
 export async function sendAgent(login, agent, chatId, day, { sendImage, sendExcel, groupId, onProgress }) {
   const problems = [];
   if (sendImage) {
     try {
       const img = await agentDayImages(login, agent, day, renderImages, { refresh: true });
+      if (img.progress) onProgress?.(img.progress);
       if (img.text) problems.push(`🖼 ${agent.username}: ${img.text}`);
       else {
         const media = img.images.map((im, i) => ({ type: 'photo', media: im.fileId ?? `attach://p${i}`, ...(i === 0 ? { caption: img.caption } : {}) }));

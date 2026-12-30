@@ -762,7 +762,7 @@ export async function agentDayImages(login, agent, day, renderImages, { refresh 
   const r = await collectDays(login, agent, monthDays(day.slice(0, 7)).filter((d) => d <= day), { refresh });
   if (r.missing) {
     const why = r.error ? `\n⚠️ ${r.error.slice(0, 200)}` : '';
-    return { text: `⏳ បានទាញ ${r.total - r.missing}/${r.total} ថ្ងៃ — ចុច «🔄 ទាញថ្មី» ដើម្បីបន្ត។${why}` };
+    return { text: `⏳ បានទាញ ${r.total - r.missing}/${r.total} ថ្ងៃ — ចុច «🔄 ទាញថ្មី» ដើម្បីបន្ត។${why}`, progress: { done: r.total - r.missing, total: r.total } };
   }
   const caption = `🖼 ${agent.username} · ${day.split('-').reverse().join('/')}`;
   const parts = [

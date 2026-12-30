@@ -11,6 +11,7 @@ const LABEL = {
   'platforms.save': '🌐 Platform',
   'group.lottery': '📥 ឆ្នោតក្រុម',
   'group.autosend': '📤 ផ្ញើស្វ័យប្រវត្តិ',
+  'group.agentfile': '📊 ផ្ញើឯកសារទៅក្រុម',
   'group.bankauto': '📤 របាយការណ៍ធនាគារប្រចាំថ្ងៃ',
   'group.leave': '🚪 Bot ចាកចេញពីក្រុម',
   'group.gdrive': '☁️ Google Drive ក្រុម',

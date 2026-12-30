@@ -7,9 +7,12 @@ import { AGENTS, calls, down, lottery, tokenFor } from './fakelottery.js';
 
 const root = new URL('../', import.meta.url);
 const SDK = { sdk: 'dev/sdk/index.js', 'sdk/db': 'dev/sdk/db.js' };
-registerHooks({ resolve: (s, c, n) => (SDK[s] ? { url: new URL(SDK[s], root).href, shortCircuit: true } : n(s, c)) });
+const url = (p) => new URL(p, root).href;
+// The code's sdk, drawing pictures as one byte each (they're made on Cloudflare only).
+const DRAWS = `data:text/javascript,${encodeURIComponent(`export * from '${url(SDK.sdk)}'; export const renderImages = async (list) => list.map(() => new Uint8Array(1));`)}`;
+registerHooks({ resolve: (s, c, n) => (SDK[s] ? { url: s === 'sdk' ? DRAWS : url(SDK[s]), shortCircuit: true } : n(s, c)) });
 process.env.BOT_TOKEN = 'test';
-const im = (p) => import(new URL(p, root).href);
+const im = (p) => import(url(p));
 
 const NOW = Date.parse('2026-12-16T20:00:00+07:00');
 const started = performance.now();
@@ -21,7 +24,11 @@ const sent = [];
 globalThis.fetch = async (url, init) => {
   if (String(url).startsWith('https://lotto.test/')) return lottery(url, init);
   const method = String(url).split('/').at(-1);
-  const body = typeof init?.body === 'string' ? JSON.parse(init.body) : {};
+  const body = typeof init?.body === 'string' ? JSON.parse(init.body) : init?.body instanceof FormData ? Object.fromEntries(init.body) : {};
+  if (method === 'sendMediaGroup') {
+    sent.push(body);
+    return down.has('chat') ? Response.json({ ok: false, error_code: 403, description: 'Forbidden: bot was kicked' }, { status: 403 }) : Response.json({ ok: true, result: [1, 2].map((i) => ({ message_id: i, photo: [{ file_id: `f${i}` }] })) });
+  }
   if (/^(send|editMessageText)/.test(method)) sent.push(body);
   return Response.json({ ok: true, result: method === 'getMe' ? { id: 99, username: 'b' } : { message_id: 1 } });
 };
@@ -199,6 +206,35 @@ const { eq } = await im(SDK['sdk/db']);
 await db.update(schema.lotteryLogins).set({ ownerId: 0 }).where(eq(schema.lotteryLogins.id, 2)).run();
 assert.equal((await dailyGet({ groupId: -1 }, manager)).locked, true);
 await assert.rejects(dailySave({ groupId: -1, config: { enabled: true, people: [agent('100', 'agentA', 1)] } }, manager), /another admin/);
+// 🖼 / 📊 to the admin, or into the group when asked; days still to fetch come in parts.
+const agentSend = (await im('tgcloud/endpoints/agentSend.js')).default;
+const file = async (more, as = ctx) => {
+  for (let done = -1; ;) {
+    const r = await agentSend({ groupId: -1, agentId: 1, kind: 'image', day: PAST, ...more }, as);
+    if (!(r.progress?.done > done)) return r;
+    done = r.progress.done;
+  }
+};
+const albums = () => sent.filter((b) => b.media).map((b) => Number(b.chat_id));
+sent.length = 0;
+assert.deepEqual(await file({}), { sent: true, problems: [], progress: null });
+assert.deepEqual(albums(), [ADMIN_IDS[0]]);
+assert.equal((await file({ to: 'group' })).sent, true);
+assert.deepEqual(albums(), [ADMIN_IDS[0], -1]);
+const logged = (await db.select().from(schema.activity).all()).filter((r) => r.action === 'group.agentfile');
+assert.equal(logged.length, 1); // only the group's
+await assert.rejects(file({ to: 'group' }, { initData: { user: { id: 77, first_name: 'X' } } }));
+down.add('chat');
+await assert.rejects(file({ to: 'group' }), /ចូលក្រុម/);
+down.delete('chat');
+await db.update(schema.groups).set({ lifetime: false }).run();
+await db.delete(schema.subscriptions).run(); // its free trial
+await assert.rejects(file({ to: 'group' }), /ផុតកំណត់/);
+await db.update(schema.groups).set({ lifetime: true, status: 'left' }).run();
+await assert.rejects(file({ to: 'group' }), /មិននៅក្នុងក្រុម/);
+await db.update(schema.groups).set({ status: 'active' }).run();
+assert.equal(albums().length, 3); // the refused ones never got there, bar the kicked one
+
 // A login deleted: only its people go; the last one switches the group off.
 await daily.dropLoginFromGroups(1);
 cfg = await daily.dailyConfig(g.id);
