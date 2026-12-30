@@ -12,7 +12,7 @@ import { and, eq, gt, ne } from 'sdk/db';
 import { groupAutoSend } from '../schema.js';
 import { accessStatus } from './billing.js';
 import { ADMIN_IDS } from './config.js';
-import { dailyConfig, reportForDay, snapshotWinLose } from './daily.js';
+import { dailyConfig, groupSubject, lotteryOn, savedReport, snapshotWinLose, subjectLabel } from './daily.js';
 import { dayKey, dayOf, pad2, today } from './dates.js';
 import { nowHHMM } from './logins.js';
 import { getGroupById, getSetting, listGroups, setSetting } from './store.js';
@@ -54,7 +54,7 @@ export async function alertRunProblems(ran) {
   }
 }
 
-/** Groups whose member's day (final: less 📤 សាង) went past ± their alert amount → whoever set it. */
+/** Groups whose lottery day (its people together; final: less 📤 សាង) went past ± their alert amount → whoever set it. */
 export async function checkBigDays() {
   const day = dayKey(today());
   const rows = await db.select().from(groupAutoSend)
@@ -65,11 +65,12 @@ export async function checkBigDays() {
       const group = await getGroupById(row.groupId);
       if (group?.status !== 'active') continue; // 🚪 the bot left it
       const cfg = await dailyConfig(row.groupId);
-      if (!cfg.enabled || !cfg.loginId || !cfg.memberCode) continue;
-      const final = snapshotWinLose(await reportForDay(cfg.loginId, day, cfg.memberCode));
+      if (!lotteryOn(cfg)) continue;
+      const who = await groupSubject(cfg);
+      const final = snapshotWinLose(await savedReport(cfg.loginId, day, who));
       if (final === null || Math.abs(final) < row.alertAmount) continue;
       await db.update(groupAutoSend).set({ alertedDay: day }).where(eq(groupAutoSend.groupId, row.groupId)).run();
-      await tell(row.setBy, `${final < 0 ? '🔻' : '🔺'} 🏪 ${group?.name ?? row.groupId} · 👤 ${cfg.memberName || cfg.memberCode}\nថ្ងៃនេះ ៛${riel(final)} — លើស ±៛${riel(row.alertAmount)} ដែលបានកំណត់។`);
+      await tell(row.setBy, `${final < 0 ? '🔻' : '🔺'} 🏪 ${group?.name ?? row.groupId} · ${subjectLabel(who)}\nថ្ងៃនេះ ៛${riel(final)} — លើស ±៛${riel(row.alertAmount)} ដែលបានកំណត់។`);
     } catch (e) {
       console.error('big-day alert', row.groupId, e?.message ?? e);
     }

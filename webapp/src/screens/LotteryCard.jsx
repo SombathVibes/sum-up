@@ -4,11 +4,13 @@
 // share) with how it adds up, then 🎰 the report and 📤 សាង (bet, payout,
 // profit or loss, each with the change from the period before), and the days
 // folded. Today counts with its by-draw numbers until its totals settle,
-// which the card says.
+// which the card says. A group with several members or agents shows them
+// together, with each one's part, or one picked from the chips.
 
 import { useEffect, useState } from 'react';
 import { call } from '../api.js';
 import { riel, shortDay } from '../format.js';
+import { ICON } from '../components/MemberPicker.jsx';
 import { LotterySkeleton } from '../components/Skeleton.jsx';
 
 const profit = (wl) => (wl < 0 ? `📉 ខាត ${riel(-wl)}` : `📈 ចំណេញ ${riel(wl)}`);
@@ -41,22 +43,37 @@ function Side({ title, side }) {
 export default function LotteryCard({ groupId, range }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
+  const [who, setWho] = useState(''); // one of the group's people, '' = all together
+  const [choices, setChoices] = useState(null); // kept while another one loads
 
   useEffect(() => {
     setData(null);
     setError(null);
-    call('groupLottery', { groupId, ...range }).then(setData, setError);
-  }, [groupId, range]);
+    let current = true; // a slow answer must not replace a later choice
+    call('groupLottery', { groupId, ...range, who }).then(
+      (r) => { if (current) { setData(r); setChoices(r.choices ?? null); } },
+      (e) => { if (current) setError(e); },
+    );
+    return () => { current = false; };
+  }, [groupId, range, who]);
 
   if (data && !data.enabled) return null;
   const head = (
-    <div className="row">
-      <strong>🎰 របាយការណ៍ឆ្នោត</strong>
-      {data?.member && <span className="muted small">{data.member}</span>}
-    </div>
+    <>
+      <div className="row">
+        <strong>🎰 របាយការណ៍ឆ្នោត</strong>
+        {data?.member && !choices && <span className="muted small">{data.member}</span>}
+      </div>
+      {choices && (
+        <div className="chips">
+          <button className={`chip${who ? '' : ' on'}`} onClick={() => setWho('')}>👥 សរុប {choices.length} នាក់</button>
+          {choices.map((c) => <button key={c.key} className={`chip${who === c.key ? ' on' : ''}`} onClick={() => setWho(c.key)}>{ICON[c.kind]} {c.name}</button>)}
+        </div>
+      )}
+    </>
   );
   // Loading: a placeholder in the summary's shape (missing days may be fetched first).
-  if (!data && !error) return <LotterySkeleton />;
+  if (!data && !error) return choices ? <section className="card lottery">{head}<p className="muted small">កំពុងទាញ…</p></section> : <LotterySkeleton />;
   if (!data || !data.report) {
     return (
       <section className="card lottery">
@@ -98,6 +115,18 @@ export default function LotteryCard({ groupId, range }) {
           </div>
           <Side title="🎰 ឆ្នោត" side={report} />
           {hasSend && <Side title="📤 សាង" side={send} />}
+          {data.people && (
+            <table className="table">
+              <thead><tr><th>ឈ្មោះ</th><th>ចាក់</th><th>💵 ចុងក្រោយ</th></tr></thead>
+              <tbody>{data.people.map((p) => (
+                <tr key={p.key}>
+                  <td>{ICON[p.kind]} {p.name}</td>
+                  <td>{riel(p.bet)}</td>
+                  <td className={p.final < 0 ? 'bad' : 'ok'}>{riel(p.final)}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          )}
           {live && <p className="muted small">🔴 រួមទាំងថ្ងៃនេះតាមរបាយការណ៍ប្រចាំវេន — តួលេខពិតចូលក្រោយបិទថ្ងៃ។</p>}
           {data.missing > 0 && <p className="muted small">⏳ ខ្វះ {data.missing} ថ្ងៃ{data.error ? ` — ${data.error}` : ''} · បើកម្ដងទៀតដើម្បីបន្ត។</p>}
           {perDay.length > 0 && (

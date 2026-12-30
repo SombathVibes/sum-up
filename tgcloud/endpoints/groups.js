@@ -5,7 +5,7 @@
 // list shows every group at once; opening a group fetches what's missing).
 
 import { accessStatus } from '../lib/billing.js';
-import { dailyConfig, groupSubject } from '../lib/daily.js';
+import { dailyConfig, groupSubject, lotteryOn } from '../lib/daily.js';
 import { addDays, dayKey, dayRange, startOf, today } from '../lib/dates.js';
 import { requireAdmin } from '../lib/endpoint.js';
 import { daysOf, lotteryRange } from '../lib/lotterysum.js';
@@ -15,7 +15,7 @@ import { totalsByDay } from '../lib/store.js';
 /** A group's lottery line for the list, or null when it's off (or can't be read). */
 async function lottery30(group, range) {
   const cfg = await dailyConfig(group.id);
-  if (!cfg.enabled || !cfg.memberCode || !cfg.loginId) return null;
+  if (!lotteryOn(cfg)) return null;
   try {
     const r = await lotteryRange({ id: cfg.loginId }, await groupSubject(cfg), daysOf(range.start, range.end), { saved: true });
     return { wl: r.report.total.wl, send: r.send.total.wl, final: r.final, live: !!(r.report.today || r.send.today) };

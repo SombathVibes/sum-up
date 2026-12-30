@@ -1,6 +1,6 @@
 // A group's lottery report settings (super admins; managers of the group,
 // with their own logins): on/off, and which login
-// and member it follows; plus the logins with their saved agents and members
+// and which of its members and agents it follows; plus the logins with their saved agents and members
 // to pick from (no API call).
 
 import { loginAgents, loginsOverview } from '../lib/agents.js';

@@ -18,7 +18,7 @@
 // Nothing is posted: groups open 📥 in /menu.
 
 import { collectLoginDay, loginAgents, syncAgents } from './agents.js';
-import { fetchLevelReports, fetchMemberReports, fetchReport, groupsOfLogin, pruneSnapshots, subjectOf } from './daily.js';
+import { fetchLevelReports, fetchMemberReports, fetchReport, groupSubject, groupsOfLogin, pruneSnapshots, subjectOf } from './daily.js';
 import { dayKey, today } from './dates.js';
 import { listLogins, markRan, nowHHMM, openSession } from './logins.js';
 
@@ -41,7 +41,7 @@ async function membersOfLogin(login, opts) {
 
 /**
  * One run of a login (with secret) for `day`: { reports, members, agents, totalsError }.
- * reports: everyone's row, then the members groups follow (from the split);
+ * reports: everyone's row, then the members and agents groups follow (from the split);
  * members / agents: { count, error } for the member- and agent-level reports.
  */
 export async function runLogin(login, day = dayKey(today())) {
@@ -54,21 +54,21 @@ export async function runLogin(login, day = dayKey(today())) {
   } catch (e) {
     members = { count: 0, error: e.message };
   }
-  // The followed members' saved rows, for the run's summary.
-  const followed = new Map();
-  for (const g of await groupsOfLogin(login.id)) if (g.memberCode) followed.set(g.memberCode, g);
-  for (const [code, g] of followed) {
-    const who = await subjectOf(login.id, code);
-    reports.push({
-      who: who.key === code ? who : { key: code, kind: 'member', code, level: 'member', name: g.memberName || code, nick: '' },
-      subject: code, ok: !members.error, error: members.error,
-    });
-  }
   let agents;
   try {
     agents = await fetchLevelReports(login, day, 'agent', (o) => agentsOfLogin(login, o), { request });
   } catch (e) {
     agents = { count: 0, error: e.message, data: null };
+  }
+  // The people groups follow, for the run's summary.
+  const followed = new Map();
+  for (const g of await groupsOfLogin(login.id)) for (const p of g.people) followed.set(p.code, p);
+  if (followed.size) {
+    const who = await groupSubject({ loginId: login.id, people: [...followed.values()] });
+    for (const p of who.people ?? [who]) {
+      const { error } = p.kind === 'agent' ? agents : members;
+      reports.push({ who: p, subject: p.key, ok: !error, error });
+    }
   }
   let totalsError = null;
   try {

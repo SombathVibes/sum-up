@@ -1,17 +1,18 @@
-// 💰 សរុប: the group's bound member's totals for a day, a week (Mon–Sun) or
-// a month, beside the 📥 by-draw report. The numbers are the member's rows of
+// 💰 សរុប: the totals of the group's members and agents for a day, a week (Mon–Sun) or
+// a month, beside the 📥 by-draw report. The numbers are their rows of
 // report/ and send/total-report/all, saved per day in agent_daily_totals (lib/agents.js)
 // and shared with the agent Excel; a period adds its days up.
 //
-// Whose: everyone under the login, an agent or a member (daily.js subjectOf),
-// as a trailing _<who> (the user code, or 'a' for everyone).
+// Whose: everyone under the login, an agent, a member, or all of a group's
+// people (daily.js subjectOf, groupSubject), as a trailing _<who> (the user
+// code, 'a' for everyone, 'g' for the group's people).
 // Buttons: TOT_<who> (period picker), TOT_D_<YYYY-MM-DD>_<who>, TOT_W_<monday>_<who>,
 // TOT_M_<YYYY-MM>_<who>, TOTWHO (change whose); a trailing '!' (🔄) fetches
 // today again instead of using its 5-minute-old row.
 
 import { subjectTotals } from './agents.js';
 import { addDays, addMonths, dayKey, monthKey, parseDayKey, parseMonthKey, startOf, today } from './dates.js';
-import { resultHead, subjectLabel, subjectToken } from './daily.js';
+import { peopleTable, resultHead, subjectLabel, subjectToken } from './daily.js';
 import { col, Doc } from './rich.js';
 
 const btn = (text, callback_data, style) => ({ text, callback_data, ...(style ? { style } : {}) });
@@ -38,7 +39,7 @@ const daysFrom = (first, count) => Array.from({ length: count }, (_, i) => dayKe
 export function periodOf(data) {
   const todayKey = dayKey(today());
   // The subject suffix goes onto the neighbours too.
-  const [, base, tok] = /^(TOT_[DWM]_[\d-]+)(?:_(a|\d{1,20}))?$/.exec(data) ?? [];
+  const [, base, tok] = /^(TOT_[DWM]_[\d-]+)(?:_(a|g|\d{1,20}))?$/.exec(data) ?? [];
   if (!base) return null;
   const p = periodOfBase(base, todayKey);
   if (!p) return null;
@@ -156,6 +157,11 @@ export async function totalsScreen(group, login, who, data, { refresh = false, c
     if (hasSend) {
       doc.rule().bold(`📤 សាង · ${profit(s.winLoseAmountKhr)}`).line(`🎫 ចាក់ ៛${riel(s.commissionKhr)} · 💸 សង ៛${riel(s.rewardAmountKhr)}`);
       table('send', s);
+    }
+    if (who.kind === 'group') {
+      peopleTable(doc, cur.people.map((p) => ({
+        name: p.who.name, bet: p.report.commissionKhr, reward: p.report.rewardAmountKhr, final: p.report.winLoseAmountKhr - p.send.winLoseAmountKhr,
+      })));
     }
   }
   if (cur.missing) doc.line('').line(`⏳ ទាញបាន ${p.days.length - cur.missing}/${p.days.length} ថ្ងៃ — ចុច «🔄 ទាញថ្មី» ដើម្បីបន្ត។${cur.error ? `\n⚠️ ${escape(cur.error.slice(0, 160))}` : ''}`);

@@ -6,6 +6,7 @@ import { call } from '../api.js';
 import { Row, Rows } from '../components/Rows.jsx';
 import Skeleton from '../components/Skeleton.jsx';
 import { accessBadge, dateOf, timeOf } from '../format.js';
+import { peopleNames } from '../components/MemberPicker.jsx';
 import AgentFiles from './AgentFiles.jsx';
 import AutoSend from './AutoSend.jsx';
 import { BillingPanel } from './Billing.jsx';
@@ -76,7 +77,7 @@ export default function GroupSettings({ group, page, onPage, onChanged, onLeft, 
       {!data && !error && <Skeleton cards={1} lines={4} />}
       {data && (
         <Rows title="🎰 ឆ្នោត">
-          <Row icon="👤" title="សមាជិករបស់ក្រុម" status={lottery.enabled ? `✅ ${lottery.memberName || lottery.memberCode}` : lottery.memberCode ? '⏸ បិទ' : 'មិនទាន់រៀបចំ — ចុចទីនេះ'} tone={lottery.enabled ? 'ok' : lottery.memberCode ? '' : 'warn'} onClick={() => onPage('lottery')} />
+          <Row icon="👤" title="សមាជិក / ភ្នាក់ងារ របស់ក្រុម" status={lottery.enabled ? `✅ ${peopleNames(lottery.people)}` : lottery.people.length ? '⏸ បិទ' : 'មិនទាន់រៀបចំ — ចុចទីនេះ'} tone={lottery.enabled ? 'ok' : lottery.people.length ? '' : 'warn'} onClick={() => onPage('lottery')} />
           <Row icon="📤" title="ផ្ញើស្វ័យប្រវត្តិ" disabled={!linked} status={!linked ? first : send.enabled ? `✅ រៀងរាល់ថ្ងៃ ម៉ោង ${send.time}` : '⏸ បិទ'} tone={linked && send.enabled ? 'ok' : ''} onClick={() => onPage('autosend')} />
           <Row icon="📊" title="ទាញ Excel / រូបភាព" disabled={!linked} status={linked ? 'ផ្ញើទៅ chat ផ្ទាល់របស់អ្នក' : first} onClick={() => onPage('files')} />
           <Row icon="☁️" title="Google Drive" disabled={!linked} status={!linked ? first : drive?.config.enabled && account ? `✅ ${account.email || account.name}` : '⏸ បិទ'} tone={linked && drive?.config.enabled && account ? 'ok' : ''} onClick={() => onPage('drive')} />

@@ -1,5 +1,5 @@
 // A group's lottery numbers for a range of days, for the Mini App: its
-// member's 💰 totals (agent_daily_totals) as two sides, 🎰 the report and
+// people's 💰 totals (agent_daily_totals) as two sides, 🎰 the report and
 // 📤 សាង, plus 💵 the final result (the report's win/lose less 📤's, which
 // already is the user's share). The total reports fill a day only once it
 // settles, so until then today counts with its saved by-draw report (📤: its
@@ -7,7 +7,7 @@
 
 import { savedSubjectTotals, subjectTotals } from './agents.js';
 import { addDays, dayKey, dayOf, today } from './dates.js';
-import { reportForDay, snapshotTotals } from './daily.js';
+import { savedReport, snapshotTotals } from './daily.js';
 
 /** 'YYYY-MM-DD' days from a unix-time range (Phnom Penh), up to today. */
 export function daysOf(start, end) {
@@ -21,7 +21,7 @@ export function daysOf(start, end) {
 const pick = (t) => ({ bet: t.commissionKhr, reward: t.rewardAmountKhr, wl: t.winLoseAmountKhr });
 
 /**
- * { report, send, final, missing, error } for `days`: report and send are
+ * { report, send, final, people, missing, error } for `days`: report and send are
  * { total, perDay: [{ day, bet, reward, wl, live? }], today }, final is the
  * final win/lose. `login`: with secret, to fetch missing days (the group
  * screen); or `{ id }` with `saved: true`, saved days only (the group list).
@@ -34,7 +34,7 @@ export async function lotteryRange(login, who, days, { saved = false } = {}) {
   const past = days.filter((d) => d !== todayKey);
   const [cur, row] = await Promise.all([
     saved ? savedSubjectTotals(login.id, who, days) : subjectTotals(login, who, past, { savedFirst: true }),
-    days.includes(todayKey) ? reportForDay(login.id, todayKey, who.key) : null,
+    days.includes(todayKey) ? savedReport(login.id, todayKey, who) : null,
   ]);
   const side = (field, send) => {
     const total = pick(cur[field]);
@@ -52,5 +52,16 @@ export async function lotteryRange(login, who, days, { saved = false } = {}) {
   };
   const report = side('report', false);
   const send = side('send', true);
-  return { report, send, final: report.total.wl - send.total.wl, missing: cur.missing, error: cur.error };
+  // Several people: each one's part, today's live numbers included when the total has them.
+  const people = who.kind !== 'group' ? null : cur.people.map((p) => {
+    const one = row?.parts.find((x) => x.who.key === p.who.key)?.row;
+    const live = { r: report.today && snapshotTotals(one), s: send.today && snapshotTotals(one, { send: true }) };
+    return {
+      key: p.who.key, kind: p.who.kind, name: p.who.name,
+      bet: p.report.commissionKhr + (live.r?.bet ?? 0),
+      reward: p.report.rewardAmountKhr + (live.r?.reward ?? 0),
+      final: p.report.winLoseAmountKhr + (live.r?.wl ?? 0) - p.send.winLoseAmountKhr - (live.s?.user ?? 0),
+    };
+  });
+  return { report, send, final: report.total.wl - send.total.wl, people, missing: cur.missing, error: cur.error };
 }

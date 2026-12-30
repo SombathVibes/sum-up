@@ -444,43 +444,77 @@ const ZERO = () => Object.fromEntries(MEMBER_FIELDS.map((f) => [f, 0]));
 const addInto = (sum, row) => { for (const f of MEMBER_FIELDS) sum[f] += num(row?.[f]); return sum; };
 
 /**
+ * How a subject's rows are found: `codes`, the agents to read (null: every
+ * one), and `of(agent, row)`, whose row it is among `people` (the subject
+ * itself unless it's several people), or undefined.
+ */
+function rowsOf(who) {
+  const people = who.kind === 'group' ? who.people : [who];
+  const codes = who.kind === 'all' ? null : new Set(people.map((p) => p.agentCode));
+  // A member by user code (rows saved before codes were kept: by username).
+  const is = (p, agent, x) => p.kind === 'all'
+    || (p.agentCode === agent.userCode && (p.kind === 'agent' || (x.userCode ? x.userCode === p.code : x.username === p.name)));
+  return { people, codes, of: (agent, x) => people.find((p) => is(p, agent, x)) };
+}
+
+/** Adds saved days up: `add(agent, day, { m1, m3 })`, then `out()`: { report, send, perDay, people } (people: each one's { who, report, send }). */
+function adder({ people, of }) {
+  const byDay = new Map();
+  const each = new Map(people.map((p) => [p, { who: p, report: ZERO(), send: ZERO() }]));
+  return {
+    add(agent, day, { m1 = [], m3 = [] }) {
+      const one = byDay.get(day) ?? { day, report: null, send: null };
+      for (const [field, rows] of [['report', m1], ['send', m3]]) {
+        for (const x of rows) {
+          const p = of(agent, x);
+          if (!p) continue;
+          one[field] = addInto(one[field] ?? ZERO(), x);
+          addInto(each.get(p)[field], x);
+        }
+      }
+      byDay.set(day, one);
+    },
+    out() {
+      const report = ZERO();
+      const send = ZERO();
+      const perDay = [...byDay.values()].sort((x, y) => x.day.localeCompare(y.day));
+      for (const one of perDay) {
+        addInto(report, one.report);
+        addInto(send, one.send);
+      }
+      return { report, send, perDay, people: [...each.values()] };
+    },
+  };
+}
+
+/**
  * A subject's totals over `days` (who: daily.js subjectOf — everyone under the
- * login, one agent, or one member), from agent_daily_totals (shared with the
+ * login, one agent, one member, or a group's people), from agent_daily_totals (shared with the
  * Excel; missing or stale days fetched, `refresh`: today again): the sum of
  * the matching members' rows, so everyone/an agent is all its members.
- * Returns { report, send, perDay: [{ day, report, send }], missing, error }.
+ * Returns { report, send, perDay: [{ day, report, send }], people, missing, error }.
  */
 export async function subjectTotals(login, who, days, { refresh = false, savedFirst = false, budgetMs = 12000 } = {}) {
+  const rows = rowsOf(who);
+  const has = (list, code) => list.some((a) => a.userCode === code);
   let list = await loginAgents(login.id);
-  if (!list.length || (who.agentCode && !list.some((a) => a.userCode === who.agentCode))) list = await syncAgents(login);
-  const wanted = who.kind === 'all' ? list : list.filter((a) => a.userCode === who.agentCode);
-  if (!wanted.length) throw new Error(who.kind === 'all' ? 'No agents under this login.' : 'This agent isn’t under the login any more.');
-  // A member by user code (rows saved before codes were kept: by username).
-  const match = who.kind === 'member' ? (x) => (x.userCode ? x.userCode === who.code : x.username === who.name) : () => true;
+  if (!list.length || [...(rows.codes ?? [])].some((c) => !has(list, c))) list = await syncAgents(login);
+  // Someone whose agent is gone can't be counted: better no total than a short one.
+  const gone = rows.codes && rows.people.filter((p) => !has(list, p.agentCode));
+  if (gone?.length) throw new Error(`This agent isn’t under the login any more (${gone.map((p) => p.name || p.code).join(', ')}).`);
+  if (!list.length) throw new Error('No agents under this login.');
+  const wanted = rows.codes ? list.filter((a) => rows.codes.has(a.userCode)) : list;
   const started = Date.now();
-  const perDayMap = new Map();
+  const sum = adder(rows);
   let missing = 0;
   let error = null;
   for (const agent of wanted) {
     const r = await collectDays(login, agent, days, { refresh, savedFirst, budgetMs: Math.max(1000, budgetMs - (Date.now() - started)) });
     missing = Math.max(missing, r.missing);
     error ??= r.error;
-    for (const [day, { m1, m3 }] of r.days) {
-      const one = perDayMap.get(day) ?? { day, report: null, send: null };
-      for (const [field, rows] of [['report', m1], ['send', m3]]) {
-        for (const x of rows.filter(match)) one[field] = addInto(one[field] ?? ZERO(), x);
-      }
-      perDayMap.set(day, one);
-    }
+    for (const [day, data] of r.days) sum.add(agent, day, data);
   }
-  const report = ZERO();
-  const send = ZERO();
-  const perDay = [...perDayMap.values()].sort((x, y) => x.day.localeCompare(y.day));
-  for (const one of perDay) {
-    addInto(report, one.report);
-    addInto(send, one.send);
-  }
-  return { report, send, perDay, missing, error };
+  return { ...sum.out(), missing, error };
 }
 
 /**
@@ -489,32 +523,18 @@ export async function subjectTotals(login, who, days, { refresh = false, savedFi
  * Takes the login's id. Same shape: { report, send, perDay, missing: 0, error: null }.
  */
 export async function savedSubjectTotals(loginId, who, days) {
+  const rows = rowsOf(who);
   const list = await loginAgents(loginId);
-  const wanted = who.kind === 'all' ? list : list.filter((a) => a.userCode === who.agentCode);
-  const match = who.kind === 'member' ? (x) => (x.userCode ? x.userCode === who.code : x.username === who.name) : () => true;
+  const wanted = rows.codes ? list.filter((a) => rows.codes.has(a.userCode)) : list;
   const sorted = [...days].sort();
-  const perDayMap = new Map();
-  for (const agent of wanted) {
-    const rows = sorted.length ? await db.select().from(agentDailyTotals)
+  const sum = adder(rows);
+  for (const agent of sorted.length ? wanted : []) {
+    const saved = await db.select().from(agentDailyTotals)
       .where(and(eq(agentDailyTotals.agentCode, agent.userCode), gte(agentDailyTotals.day, sorted[0]), lte(agentDailyTotals.day, sorted.at(-1))))
-      .all() : [];
-    for (const r of rows) {
-      const { m1 = [], m3 = [] } = JSON.parse(r.data);
-      const one = perDayMap.get(r.day) ?? { day: r.day, report: null, send: null };
-      for (const [field, list2] of [['report', m1], ['send', m3]]) {
-        for (const x of list2.filter(match)) one[field] = addInto(one[field] ?? ZERO(), x);
-      }
-      perDayMap.set(r.day, one);
-    }
+      .all();
+    for (const r of saved) sum.add(agent, r.day, JSON.parse(r.data));
   }
-  const report = ZERO();
-  const send = ZERO();
-  const perDay = [...perDayMap.values()].sort((x, y) => x.day.localeCompare(y.day));
-  for (const one of perDay) {
-    addInto(report, one.report);
-    addInto(send, one.send);
-  }
-  return { report, send, perDay, missing: 0, error: null };
+  return { ...sum.out(), missing: 0, error: null };
 }
 
 /**

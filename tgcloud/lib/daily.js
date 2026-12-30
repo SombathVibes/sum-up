@@ -1,15 +1,15 @@
 // 📥 Lottery report. Logins (lib/logins.js) hold the API, credentials and run
-// times; a super admin switches the report on for a group and picks one member
-// under a login. In the group, people see only that member: the by-draw report
-// per day (draw_reports, per login, day and subject) and 💰 totals
-// (lib/totals.js). In the private admin panel super admins may also look at
+// times; a group's report is switched on by picking one or more members and
+// agents under a login. In the group, people see only those, together or one
+// by one: the by-draw report per day (draw_reports, per login, day and
+// subject) and 💰 totals (lib/totals.js). In the private admin panel super admins may also look at
 // everyone under the login or any agent or member (🔀).
 //
 // Scheduled runs are per login (lib/schedule.js): the sync helper's cron sends
 // /dailyrun at the logins' times.
 
 import { db } from 'sdk';
-import { and, eq, gte, lt, lte } from 'sdk/db';
+import { and, eq, gte, lt, lte, or } from 'sdk/db';
 import { agents, drawReports, groupLotterySettings } from '../schema.js';
 import { addDays, dayKey, formatTime, now, pad2, parseDayKey, today } from './dates.js';
 import { getLogin, loginUser, openSession, REPORT_PATH, replyReason } from './logins.js';
@@ -23,41 +23,78 @@ const TIMEOUT_MS = 20_000;
 const escape = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 // ---------------------------------------------------------------- group settings
-/** A group's settings: { enabled, loginId, memberCode, memberName, agentCode } (off when none). groupId is groups.id. */
+/** How many members and agents one group can follow. */
+export const MAX_PEOPLE = 30;
+
+/**
+ * A group's settings: { enabled, loginId, people } (off, nobody when none).
+ * people: whom the group follows, [{ kind: 'member'|'agent', code, name,
+ * agentCode }], all under one login. groupId is groups.id.
+ */
 export async function dailyConfig(groupId) {
-  const r = await db.select().from(groupLotterySettings).where(eq(groupLotterySettings.groupId, groupId)).get();
-  return {
-    enabled: !!r?.enabled,
-    loginId: r?.loginId ?? 0,
-    memberCode: r?.memberCode ?? '',
-    memberName: r?.memberName ?? '',
-    agentCode: r?.agentCode ?? '',
-  };
+  return configOf(await db.select().from(groupLotterySettings).where(eq(groupLotterySettings.groupId, groupId)).get());
 }
 
-/** Checks a group's new settings: { values } or { error } naming the bad field. On needs a login and a member. */
+function configOf(r) {
+  let people = parseList(r?.people);
+  // Saved before a group could follow several: its one member.
+  if (!people.length && r?.memberCode) people = [{ kind: 'member', code: r.memberCode, name: r.memberName, agentCode: r.agentCode }];
+  return { enabled: !!r?.enabled, loginId: r?.loginId ?? 0, people };
+}
+
+/** Whether a group's lottery report can be shown: on, with someone to follow. */
+export const lotteryOn = (cfg) => cfg.enabled && !!cfg.loginId && cfg.people.length > 0;
+
+/** 'a, b, c +2' */
+export function peopleNames(people, max = 3) {
+  const names = people.slice(0, max).map((p) => p.name || p.code).join(', ');
+  return people.length > max ? `${names} +${people.length - max}` : names;
+}
+
+/**
+ * Checks a group's new settings: { values } or { error } naming the bad field.
+ * On needs a login and at least one member or agent. A member under an agent
+ * that's picked too is left out: the agent's numbers already have them.
+ */
 export function checkDaily(input) {
   const enabled = !!input.enabled;
   const loginId = Number(input.loginId) || 0;
-  const memberCode = String(input.memberCode ?? '').trim();
-  const agentCode = String(input.agentCode ?? '').trim();
-  if (!/^\d{0,20}$/.test(memberCode) || !/^\d{0,20}$/.test(agentCode) || (memberCode && (!agentCode || !loginId))) return { error: 'member' };
-  if (enabled && !memberCode) return { error: 'member' };
-  const memberName = memberCode ? String(input.memberName ?? '').trim().slice(0, 80) : '';
-  return { values: { enabled, loginId: memberCode ? loginId : 0, memberCode, memberName, agentCode: memberCode ? agentCode : '' } };
+  // A Mini App page opened before the list existed sends its one member.
+  const raw = Array.isArray(input.people) ? input.people
+    : input.memberCode ? [{ kind: 'member', code: input.memberCode, name: input.memberName, agentCode: input.agentCode }] : [];
+  const byCode = new Map();
+  for (const p of raw) {
+    const kind = p?.kind === 'agent' ? 'agent' : 'member';
+    const code = String(p?.code ?? '').trim();
+    const agentCode = kind === 'agent' ? code : String(p?.agentCode ?? '').trim();
+    if (!/^\d{1,20}$/.test(code) || !/^\d{1,20}$/.test(agentCode)) return { error: 'member' };
+    byCode.set(code, { kind, code, name: String(p.name ?? '').trim().slice(0, 80), agentCode });
+  }
+  const people = [...byCode.values()].filter((p) => p.kind === 'agent' || byCode.get(p.agentCode)?.kind !== 'agent');
+  if (people.length > MAX_PEOPLE) return { error: 'people' };
+  if ((people.length && !loginId) || (enabled && !people.length)) return { error: 'member' };
+  return { values: { enabled, loginId: people.length ? loginId : 0, people } };
 }
 
 export async function saveDailyConfig(groupId, values) {
   if (values.loginId && !(await getLogin(values.loginId))) throw Object.assign(new Error('login'), { field: 'member' });
+  const [first] = values.people;
+  const row = {
+    enabled: values.enabled, loginId: values.loginId, people: JSON.stringify(values.people),
+    memberCode: first?.code ?? '', memberName: first?.name ?? '', agentCode: first?.agentCode ?? '',
+  };
   await db.insert(groupLotterySettings)
-    .values({ groupId, ...values })
-    .onConflictDoUpdate({ target: groupLotterySettings.groupId, set: values })
+    .values({ groupId, ...row })
+    .onConflictDoUpdate({ target: groupLotterySettings.groupId, set: row })
     .run();
 }
 
-/** Enabled groups following a login: [{ groupId, memberCode, memberName, agentCode }]. */
-export const groupsOfLogin = (loginId) => db.select().from(groupLotterySettings)
-  .where(and(eq(groupLotterySettings.loginId, loginId), eq(groupLotterySettings.enabled, true))).all();
+/** Enabled groups following a login: [{ groupId, people }]. */
+export async function groupsOfLogin(loginId) {
+  const rows = await db.select().from(groupLotterySettings)
+    .where(and(eq(groupLotterySettings.loginId, loginId), eq(groupLotterySettings.enabled, true))).all();
+  return rows.map((r) => ({ groupId: r.groupId, people: configOf(r).people }));
+}
 
 /** A deleted login: groups that followed it are switched off. */
 export const dropLoginFromGroups = (loginId) => db.update(groupLotterySettings)
@@ -68,12 +105,36 @@ export const dropLoginFromGroups = (loginId) => db.update(groupLotterySettings)
 export const reportForDay = (loginId, day, subject = '') => db.select().from(drawReports)
   .where(and(eq(drawReports.loginId, loginId), eq(drawReports.day, day), eq(drawReports.subject, subject))).get();
 
-/** Days ('YYYY-MM-DD') in [from, to] that have a successful saved report for a subject. */
-export async function reportDays(loginId, from, to, subject = '') {
+/** Whose saved reports a subject reads: its own, or each of a group's people. */
+const partsOf = (who) => (who.kind === 'group' ? who.people : [who]);
+const savedFor = (who) => or(...partsOf(who).map((p) => eq(drawReports.subject, p.key)));
+
+/** A day's saved reports of a group's people, by code (only those saved). */
+async function savedParts(loginId, day, who) {
+  const rows = await db.select().from(drawReports)
+    .where(and(eq(drawReports.loginId, loginId), eq(drawReports.day, day), savedFor(who))).all();
+  return new Map(rows.map((r) => [r.subject, r]));
+}
+
+/**
+ * One day's saved report for a subject, or undefined. For several people:
+ * theirs added up (combineReports), from those saved; `whole`: only when
+ * everyone's is there.
+ */
+export async function savedReport(loginId, day, who, { whole = false } = {}) {
+  if (who.kind !== 'group') return reportForDay(loginId, day, who.key);
+  const row = combineReports(day, who, await savedParts(loginId, day, who));
+  return !row.ok || (whole && row.failed.length) ? undefined : row;
+}
+
+/** Days ('YYYY-MM-DD') in [from, to] that have a successful saved report for a subject (for several people: everyone's). */
+export async function reportDays(loginId, from, to, who) {
   const rows = await db.select({ day: drawReports.day }).from(drawReports)
-    .where(and(eq(drawReports.loginId, loginId), eq(drawReports.subject, subject), gte(drawReports.day, from), lte(drawReports.day, to), eq(drawReports.ok, true)))
+    .where(and(eq(drawReports.loginId, loginId), savedFor(who), gte(drawReports.day, from), lte(drawReports.day, to), eq(drawReports.ok, true)))
     .all();
-  return new Set(rows.map((r) => r.day));
+  const count = new Map();
+  for (const r of rows) count.set(r.day, (count.get(r.day) ?? 0) + 1);
+  return new Set([...count].filter(([, n]) => n === partsOf(who).length).map(([day]) => day));
 }
 
 /** Snapshots are kept KEEP_DAYS days. */
@@ -81,22 +142,22 @@ export const pruneSnapshots = () => db.delete(drawReports)
   .where(lt(drawReports.day, dayKey(addDays(today(), -KEEP_DAYS)))).run();
 
 // ---------------------------------------------------------------- subjects
-// Whose report: everyone under the login (key ''), one of its agents, or one
-// member (key: the user code).
+// Whose report: everyone under the login (key ''), one of its agents, one
+// member (key: the user code), or all the people a group follows (key 'g').
 
-const parseMembers = (text) => {
+function parseList(text) {
   try {
     const list = JSON.parse(text || '[]');
     return Array.isArray(list) ? list : [];
   } catch {
     return [];
   }
-};
+}
 
 /** A login's saved agents (lib/agents.js syncs them), with their members parsed. */
 export async function savedAgents(loginId) {
   const rows = await db.select().from(agents).where(eq(agents.loginId, loginId)).all();
-  return rows.map((a) => ({ ...a, memberList: parseMembers(a.members) })).sort((a, b) => a.username.localeCompare(b.username));
+  return rows.map((a) => ({ ...a, memberList: parseList(a.members) })).sort((a, b) => a.username.localeCompare(b.username));
 }
 
 /**
@@ -106,31 +167,41 @@ export async function savedAgents(loginId) {
  * once signed in (fetchReport).
  */
 export async function subjectOf(loginId, key) {
-  if (key) {
-    for (const a of await savedAgents(loginId)) {
-      if (a.userCode === key) return { key, kind: 'agent', code: key, level: 'agent', name: a.username, nick: a.nickname, agentCode: key };
-      const m = a.memberList.find((x) => x.userCode === key);
-      if (m) return { key, kind: 'member', code: key, level: 'member', name: m.username, nick: m.nickname ?? '', agentCode: a.userCode };
-    }
+  return (key && findSubject(await savedAgents(loginId), key)) || { key: '', kind: 'all', code: '', level: '', name: '', nick: '', agentCode: '' };
+}
+
+function findSubject(list, key) {
+  for (const a of list) {
+    if (a.userCode === key) return { key, kind: 'agent', code: key, level: 'agent', name: a.username, nick: a.nickname, agentCode: key };
+    const m = a.memberList.find((x) => x.userCode === key);
+    if (m) return { key, kind: 'member', code: key, level: 'member', name: m.username, nick: m.nickname ?? '', agentCode: a.userCode };
   }
-  return { key: '', kind: 'all', code: '', level: '', name: '', nick: '', agentCode: '' };
+  return null;
 }
 
-/** A group's member as a subject (never everyone, even before the member list is saved). */
+/**
+ * Whom a group follows, as a subject (never everyone under the login, even
+ * before the lists are saved): its one member or agent, or, when there are
+ * several, { key: 'g', kind: 'group', people: [subjects] }.
+ */
 export async function groupSubject(cfg) {
-  const s = await subjectOf(cfg.loginId, cfg.memberCode);
-  if (s.key === cfg.memberCode) return s;
-  return { key: cfg.memberCode, kind: 'member', code: cfg.memberCode, level: 'member', name: cfg.memberName || cfg.memberCode, nick: '', agentCode: cfg.agentCode };
+  const list = await savedAgents(cfg.loginId);
+  const found = cfg.people.map((p) => findSubject(list, p.code)
+    ?? { key: p.code, kind: p.kind, code: p.code, level: p.kind, name: p.name || p.code, nick: '', agentCode: p.agentCode });
+  // A member who has since moved under a picked agent isn't counted twice.
+  const people = found.filter((p) => p.kind === 'agent' || !found.some((a) => a.key === p.agentCode));
+  return people.length === 1 ? people[0] : { key: 'g', kind: 'group', code: '', level: '', name: '', nick: '', agentCode: '', people };
 }
 
-/** '👥 ទាំងអស់ (login)' / '🧑‍💼 agent' / '👤 member' (usernames). */
+/** '👥 ទាំងអស់ (login)' / '👥 3 នាក់: a, b, c' / '🧑‍💼 agent' / '👤 member' (usernames). */
 export function subjectLabel(subject) {
+  if (subject.kind === 'group') return `👥 ${subject.people.length} នាក់: ${peopleNames(subject.people)}`;
   if (subject.kind === 'all') return `👥 ទាំងអស់${subject.name ? ` (${subject.name})` : ''}`;
   // The username only, as on the Excel buttons (no nickname).
   return `${subject.kind === 'agent' ? '🧑‍💼' : '👤'} ${subject.name}`;
 }
 
-/** A subject key in button data: the code, or 'a' for everyone. */
+/** A subject key in button data: the code, 'a' for everyone, or 'g' for all of a group's people. */
 export const subjectToken = (key) => key || 'a';
 /** Back from button data: 'a' → '', digits → the code, anything else → undefined (the group's member). */
 export const tokenSubject = (tok) => (tok === 'a' ? '' : /^\d{1,20}$/.test(tok ?? '') ? tok : undefined);
@@ -264,6 +335,89 @@ export function memberBody(data, username) {
     totalAmounts.push({ lotteryType: u.lotteryType, totalAmountKhr: sum(mine, 'betAmountKhr'), totalAmountUsd: sum(mine, 'betAmountUsd') });
   }
   return JSON.stringify({ data: { items, upperSummary: {}, underSummary: { totalAmounts } } });
+}
+
+/**
+ * Several people's saved reports for a day added up, as one report row (never
+ * saved): per lottery, each draw's amounts summed. `rows`: Map code → row.
+ * Adds `parts` [{ who, row }] and `failed` (the people without a good report);
+ * ok when at least one has one.
+ */
+export function combineReports(day, who, rows) {
+  const parts = who.people.map((p) => ({ who: p, row: rows.get(p.key) }));
+  const read = (row, field) => {
+    try { return lotteriesOf(JSON.parse(row[field])); } catch { return null; }
+  };
+  const good = parts.filter(({ row }) => row?.ok && read(row, 'body'));
+  const failed = parts.filter((p) => !good.includes(p));
+  const add = (field) => {
+    const types = new Map();
+    for (const { row } of good) {
+      for (const u of (row[field] && read(row, field)) || []) {
+        const t = types.get(u.lotteryType) ?? { summary: {}, draws: new Map(), date: u.date };
+        types.set(u.lotteryType, t);
+        for (const k of SUMMARY_KEYS) {
+          // The user/company split is one figure when everyone's is the same.
+          if (k.endsWith('Share')) t.summary[k] = k in t.summary && t.summary[k] !== u.summary[k] ? '' : u.summary[k] ?? '';
+          else t.summary[k] = (t.summary[k] ?? 0) + (Number(u.summary[k]) || 0);
+        }
+        for (const d of u.items) {
+          const id = `${d.drawAtPP ?? d.drawAt}|${d.drawCode ?? ''}`;
+          const sum = t.draws.get(id);
+          if (!sum) t.draws.set(id, { ...d, betAmountKhr: betOf(d) });
+          else for (const k of DRAW_KEYS) if (k.endsWith('Khr') || k.endsWith('KhrUser') || k.endsWith('KhrCompany')) sum[k] = (Number(sum[k]) || 0) + (Number(k === 'betAmountKhr' ? betOf(d) : d[k]) || 0);
+        }
+      }
+    }
+    const items = [...types].map(([lotteryType, t]) => ({ upperLineSale: { lotteryType, date: t.date, summary: t.summary, items: [...t.draws.values()] } }));
+    // Bets already placed, for a day with no draw yet.
+    const placed = new Map();
+    for (const { row } of good) {
+      let amounts = [];
+      try { amounts = JSON.parse(row[field]).data.underSummary.totalAmounts; } catch { /* none */ }
+      for (const a of amounts) {
+        const t = placed.get(a.lotteryType) ?? { lotteryType: a.lotteryType, totalAmountKhr: 0, totalAmountUsd: 0 };
+        t.totalAmountKhr += Number(a.totalAmountKhr) || 0;
+        t.totalAmountUsd += Number(a.totalAmountUsd) || 0;
+        placed.set(a.lotteryType, t);
+      }
+    }
+    return JSON.stringify({ data: { items, upperSummary: {}, underSummary: { totalAmounts: [...placed.values()] } } });
+  };
+  return {
+    day, subject: who.key, parts, failed, ok: good.length > 0,
+    ranAt: good.length ? Math.min(...good.map(({ row }) => row.ranAt)) : 0, // as old as the oldest
+    body: good.length ? add('body') : '',
+    body2: good.some(({ row }) => row.body2) ? add('body2') : '',
+    error: failed.find(({ row }) => row?.error)?.row.error ?? null,
+  };
+}
+
+const betOf = (d) => Number(d.betAmountKhr ?? d.commissionKhr) || 0;
+
+/**
+ * combineReports for a day, fetching those not saved yet (`refresh`: all of
+ * them): one call for the members and one for the agents (each again for 📤),
+ * however many there are.
+ */
+async function groupReport(login, day, who, { refresh = false } = {}) {
+  let rows = refresh ? new Map() : await savedParts(login.id, day, who);
+  const need = who.people.filter((p) => !rows.get(p.key)?.ok);
+  if (need.length) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    try {
+      const request = openSession(login, controller.signal);
+      for (const level of ['member', 'agent']) {
+        const list = need.filter((p) => p.kind === level).map((p) => ({ userCode: p.code, username: p.name }));
+        if (list.length) await fetchLevelReports(login, day, level, async () => list, { request });
+      }
+    } finally {
+      clearTimeout(timer);
+    }
+    rows = await savedParts(login.id, day, who);
+  }
+  return combineReports(day, who, rows);
 }
 
 /** What groups see this feature called. */
@@ -473,6 +627,18 @@ function lotterySections(doc, lotteries) {
   }
 }
 
+const PEOPLE_COLS = [col('ឈ្មោះ', 'Name', 12), col('ចាក់', 'Bet', 10), col('សង', 'Reward', 10), col('ចុងក្រោយ', 'Final', 10)];
+
+/** Each person's part of a report for several: [{ name, bet, reward, final }] (final: less 📤 សាង). */
+export function peopleTable(doc, rows) {
+  const sum = (k) => rows.reduce((n, r) => n + r[k], 0);
+  if (!rows.some((r) => r.bet || r.reward || r.final)) return;
+  doc.rule().bold(`👥 តាមមនុស្សម្នាក់ៗ (${rows.length})`)
+    .table(PEOPLE_COLS, rows.map((r) => [r.name, riel(r.bet), riel(r.reward), riel(r.final)]), {
+      total: ['Total', riel(sum('bet')), riel(sum('reward')), riel(sum('final'))],
+    });
+}
+
 /**
  * A saved report as a screen's { text, rich } (lib/rich.js): the title, the
  * group (or login) and whose, the lottery report (formatLottery), and when it
@@ -507,6 +673,13 @@ export function formatReport(group, row, prev = null, who = null) {
   const lottery = formatLottery(data, snapshotWinLose(prev), data2);
   if (lottery) {
     doc.add(lottery);
+    if (row.parts) {
+      peopleTable(doc, row.parts.filter((p) => !row.failed.includes(p)).map(({ who: p, row: one }) => {
+        const t = snapshotTotals(one);
+        return { name: p.name, bet: t.bet, reward: t.reward, final: snapshotWinLose(one) ?? 0 };
+      }));
+      if (row.failed.length) doc.line('').line(`⚠️ មិនរួមបញ្ចូល (ទាញមិនបាន): ${escape(peopleNames(row.failed.map((p) => p.who), 10))}`);
+    }
     return foot();
   }
   let body;
@@ -527,8 +700,8 @@ const btn = (text, callback_data, style) => ({ text, callback_data, ...(style ? 
 const dm = (key) => `${key.slice(8, 10)}/${key.slice(5, 7)}`;
 
 /**
- * DRTYPE[_<who>]: the report type for a subject (in a group, `who` is its
- * member; the panel's own 📥 picks whose first): 📋 the by-draw report per
+ * DRTYPE[_<who>]: the report type for a subject (the panel's own 📥, and a
+ * group with several people, pick whose first): 📋 the by-draw report per
  * day, or 💰 totals for a day, a week or a month, each opening on today
  * (DRNOW / TOTNOW), where ◀ ▶ and 📅 pick another day or period. ⬅️ goes back
  * to whose (`canSwitch`) or the menu.
@@ -549,17 +722,17 @@ export function typePicker(who, { canSwitch = false } = {}) {
 }
 
 /**
- * The 📥 day picker for a subject (who; in a group: its member): today,
+ * The 📥 day picker for a subject: today,
  * yesterday and five more days (a week per page, `page` weeks back), • on
  * days with a saved report. Buttons: DREP_<day>_<who>, DRWK_<page>_<who>,
- * TOT_<who>, and DRWHO when `canSwitch` (super admins in the private panel).
+ * TOT_<who>, and DRWHO when `canSwitch`.
  */
 export async function dayPicker(cfg, who, page = 0, { canSwitch = false } = {}) {
   const tok = subjectToken(who.key);
   const now = today();
   const first = addDays(now, -7 * page);
   const days = Array.from({ length: 7 }, (_, i) => dayKey(addDays(first, -i)));
-  const saved = await reportDays(cfg.loginId, days.at(-1), days[0], who.key);
+  const saved = await reportDays(cfg.loginId, days.at(-1), days[0], who);
   const label = (key, i) => {
     const mark = saved.has(key) ? ' •' : '';
     if (page === 0 && i === 0) return `ថ្ងៃនេះ${mark}`;
@@ -584,18 +757,17 @@ const MAX_PICK = 60;
  * Pick whose numbers to see (super admins, private panel): everyone, each
  * agent and each member under the login.
  * `target(tok)` is the button data for a choice; `back` the button data to go
- * back to. ⭐ marks the group's member.
+ * back to.
  */
 export async function subjectPicker(cfg, { target, back, title = `📥 ${REPORT_NAME}`, note = '' }) {
   const list = await savedAgents(cfg.loginId);
-  const star = (key) => (key === cfg.memberCode ? ' ⭐' : '');
   const rows = [[btn('👥 ទាំងអស់', target('a'))]];
   let shown = 0;
   for (const a of list) {
-    rows.push([btn(`🧑‍💼 ${a.username}${star(a.userCode)}`, target(a.userCode))]);
+    rows.push([btn(`🧑‍💼 ${a.username}`, target(a.userCode))]);
     const members = [...a.memberList].sort((x, y) => x.username.localeCompare(y.username));
     for (let i = 0; i < members.length && shown < MAX_PICK; i += 2) {
-      rows.push(members.slice(i, i + 2).map((m) => btn(`👤 ${m.username}${star(m.userCode)}`, target(m.userCode))));
+      rows.push(members.slice(i, i + 2).map((m) => btn(`👤 ${m.username}`, target(m.userCode))));
       shown += 2;
     }
   }
@@ -608,6 +780,15 @@ export async function subjectPicker(cfg, { target, back, title = `📥 ${REPORT_
   };
 }
 
+/** Pick whose numbers to see in a group that follows several people: all of them together, or one. */
+export function groupPicker(who, { target, back }) {
+  const buttons = who.people.map((p) => btn(subjectLabel(p), target(p.key)));
+  const rows = [[btn(`👥 សរុបទាំង ${who.people.length} នាក់`, target('g'), 'primary')]];
+  for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
+  rows.push([btn('⬅️ ត្រឡប់ក្រោយ', back)]);
+  return { text: `<b>📥 ${REPORT_NAME}</b>\nមើលរបស់អ្នកណា?`, parse_mode: 'HTML', reply_markup: { inline_keyboard: rows } };
+}
+
 /**
  * One day's report for a subject: the saved one, or (none saved yet, or
  * `refresh`) fetched now with the group's login and saved. Buttons:
@@ -618,12 +799,13 @@ export async function dayReportScreen(group, cfg, who, day, { refresh = false, c
   const todayKey = dayKey(today());
   if (!parseDayKey(day) || day > todayKey) day = todayKey;
   const tok = subjectToken(who.key);
-  let row = refresh ? null : await reportForDay(cfg.loginId, day, who.key);
+  const many = who.kind === 'group';
+  let row = refresh ? null : await savedReport(cfg.loginId, day, who, { whole: true });
   if (!row) {
     const login = await getLogin(cfg.loginId, { secret: true });
     if (!login) return { text: '⚠️ Login របស់ក្រុមនេះត្រូវបានលុប។', reply_markup: { inline_keyboard: [[btn('⬅️ ត្រឡប់ក្រោយ', 'BACK')]] } };
-    row = await fetchReport(login, day, who);
-    who = row.who;
+    row = many ? await groupReport(login, day, who, { refresh }) : await fetchReport(login, day, who);
+    who = row.who ?? who;
   }
   const d = parseDayKey(day);
   const prev = dayKey(addDays(d, -1));
@@ -631,7 +813,7 @@ export async function dayReportScreen(group, cfg, who, day, { refresh = false, c
   const nav = [btn(`◀ ${dm(prev)}`, `DREP_${prev}_${tok}`)];
   if (next <= todayKey) nav.push(btn(`${dm(next)} ▶`, `DREP_${next}_${tok}`));
   return {
-    ...formatReport(group, row, await reportForDay(cfg.loginId, prev, who.key), who),
+    ...formatReport(group, row, await savedReport(cfg.loginId, prev, who, { whole: true }), who),
     parse_mode: 'HTML',
     reply_markup: {
       inline_keyboard: [

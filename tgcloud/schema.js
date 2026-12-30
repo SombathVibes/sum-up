@@ -136,9 +136,11 @@ export const lotteryLogins = table('lottery_logins', {
   ownerId:    integer('owner_id').notNull().default(0),
 });
 
-// A group's lottery report (super admins switch it on): which login and which
-// member under it the group follows. groupId is groups.id; agentCode is the
-// member's agent. In the group, people see only this member.
+// A group's lottery report: which login, and which members and agents under it
+// the group follows (`people`, JSON [{ kind, code, name, agentCode }]; see
+// lib/daily.js). In the group, only these are seen. groupId is groups.id.
+// member_code/member_name/agent_code: the first of them, the only one before
+// `people` was added.
 export const groupLotterySettings = table('group_lottery_settings', {
   groupId:    integer('group_id').primaryKey(),
   enabled:    boolean('enabled').notNull().default(false),
@@ -146,6 +148,7 @@ export const groupLotterySettings = table('group_lottery_settings', {
   memberCode: text('member_code').notNull().default(''),
   memberName: text('member_name').notNull().default(''),
   agentCode:  text('agent_code').notNull().default(''),
+  people:     text('people').notNull().default('[]'),
 });
 
 // By-draw report snapshots, per login, day and subject (a member's or agent's

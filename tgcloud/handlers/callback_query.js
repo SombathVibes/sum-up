@@ -58,7 +58,7 @@ import { syncNew, syncRange } from '../lib/sync.js';
 import { adminPanel, groupsPanel, handleTeam, leaveGroup, leaveScreen, urgentPanel } from '../lib/admin.js';
 import { accessStatus, offerLabel, priceFor, priceLabel, subscriptionScreen } from '../lib/billing.js';
 import { TERMS_TEXT, WHITELIST_BOTS } from '../lib/config.js';
-import { dailyConfig, dayPicker, dayReportScreen, groupSubject, savedAgents, subjectOf, subjectPicker, tokenSubject, typePicker } from '../lib/daily.js';
+import { dailyConfig, dayPicker, dayReportScreen, groupPicker, groupSubject, lotteryOn, savedAgents, subjectOf, subjectPicker, tokenSubject, typePicker } from '../lib/daily.js';
 import { getLogin, listLogins } from '../lib/logins.js';
 import { agentChoiceScreen, agentDayImages, agentListScreen, getAgent, imageDays, monthScreen, sendAgentExcel, syncAgents } from '../lib/agents.js';
 import { imageDayPicker, imageKeyboard } from '../lib/sheetimage.js';
@@ -118,10 +118,11 @@ async function handle(query) {
 
   /**
    * 📥 lottery report screens (lib/daily.js) and 💰 its totals (lib/totals.js)
-   * for `cfg` ({ loginId, memberCode }) and `login` (with secret): `mine` is
-   * whose they show by default; `canSwitch` (only the panel's own 📥, super
-   * admins) lets a trailing _<who> (user code, or 'a' for everyone) pick
-   * someone else under the login.
+   * for `cfg` ({ loginId }) and `login` (with secret): `mine` is whose they
+   * show by default. A trailing _<who> (user code, 'a' for everyone) picks
+   * someone else: with `anyone` (only the panel's own 📥, super admins),
+   * anyone under the login; in a group that follows several people, only one
+   * of them ('g': all of them together).
    *   DRTYPE picks the report type (📋 per day or 💰 totals); DRNOW[_<who>]
    *   and TOTNOW[_<who>] open each on today;
    *   DREPORT / DRWK_<page>[_<who>] pick a day, DREP_<day>[_<who>] shows it,
@@ -129,16 +130,25 @@ async function handle(query) {
    *   TOT_M_…[_<who>] show it; DRWHO[_<day>] / TOTWHO pick whose, WHOSYNC
    *   refreshes the list of agents and members.
    */
-  const lottery = async (key, { cfg, login, group, mine, canSwitch, refresh }) => {
-    // Anyone else only for super admins in the private panel.
-    const whoOf = async (tok) => (canSwitch && tokenSubject(tok) !== undefined ? subjectOf(cfg.loginId, tokenSubject(tok)) : mine);
+  const lottery = async (key, { cfg, login, group, mine, anyone = false, refresh }) => {
+    const canSwitch = anyone || mine.kind === 'group';
+    const whoOf = async (tok) => (anyone
+      ? (tokenSubject(tok) !== undefined ? subjectOf(cfg.loginId, tokenSubject(tok)) : mine)
+      : mine.people?.find((p) => p.key === tok) ?? mine);
     // Today, worked out on the tap (a button may be from yesterday).
-    const now = /^(DRNOW|TOTNOW)(_(?:a|\d{1,20}))?$/.exec(key);
+    const now = /^(DRNOW|TOTNOW)(_(?:a|g|\d{1,20}))?$/.exec(key);
     if (now) key = `${now[1] === 'DRNOW' ? 'DREP' : 'TOT_D'}_${dayKey(today())}${now[2] ?? ''}`;
-    const type = /^DRTYPE(?:_(a|\d{1,20}))?$/.exec(key);
+    const type = /^DRTYPE(?:_(a|g|\d{1,20}))?$/.exec(key);
+    // A group with several people: whose first.
+    if (type && !type[1] && mine.kind === 'group') return showScreen(groupPicker(mine, { target: (t) => `DRTYPE_${t}`, back: 'BACK' }));
     if (type) return showScreen(typePicker(await whoOf(type[1]), { canSwitch }));
     if (/^(DRWHO|TOTWHO|WHOSYNC)/.test(key)) {
       if (!canSwitch) return showScreen(await dayPicker(cfg, mine));
+      if (!anyone) {
+        const day = /^DRWHO_(\d{4}-\d\d-\d\d)$/.exec(key)?.[1];
+        const target = key === 'TOTWHO' ? (t) => `TOTNOW_${t}` : (t) => (day ? `DREP_${day}_${t}` : `DRTYPE_${t}`);
+        return showScreen(groupPicker(mine, { target, back: 'BACK' }));
+      }
       let note = '';
       if (key === 'WHOSYNC' || !(await savedAgents(cfg.loginId)).length) {
         try {
@@ -153,9 +163,9 @@ async function handle(query) {
       return showScreen(await subjectPicker(cfg, { target: (t) => (day ? `DREP_${day}_${t}` : `DRTYPE_${t}`), back: day ? `DREP_${day}` : 'BACK', note }));
     }
     if (key === 'TOT' || key.startsWith('TOT_')) {
-      const pick = /^TOT(?:_(a|\d{1,20}))?$/.exec(key);
+      const pick = /^TOT(?:_(a|g|\d{1,20}))?$/.exec(key);
       if (pick) return showScreen(totalsPicker(await whoOf(pick[1]), { canSwitch }));
-      const who = await whoOf(/_(a|\d{1,20})$/.exec(key)?.[1]);
+      const who = await whoOf(/_(a|g|\d{1,20})$/.exec(key)?.[1]);
       // Saved days answer at once: then it's one edit, like the by-draw report.
       // Only when days have to be fetched does '⏳' show meanwhile.
       let waiting = null;
@@ -175,10 +185,10 @@ async function handle(query) {
       }
     }
     if (key === 'DREPORT' || key.startsWith('DRWK_')) {
-      const [, page, tok] = /^DRWK_(\d+)(?:_(a|\d{1,20}))?$/.exec(key) ?? [];
+      const [, page, tok] = /^DRWK_(\d+)(?:_(a|g|\d{1,20}))?$/.exec(key) ?? [];
       return showScreen(await dayPicker(cfg, await whoOf(tok), Number(page) || 0, { canSwitch }));
     }
-    const [, bang, day, tok] = /^DREP(!?)_(\d{4}-\d\d-\d\d)(?:_(a|\d{1,20}))?$/.exec(key) ?? [];
+    const [, bang, day, tok] = /^DREP(!?)_(\d{4}-\d\d-\d\d)(?:_(a|g|\d{1,20}))?$/.exec(key) ?? [];
     if (!day) return showScreen(await dayPicker(cfg, mine, 0, { canSwitch }));
     return showScreen(await dayReportScreen(group, cfg, await whoOf(tok), day, { refresh: !!bang, canSwitch }));
   };
@@ -248,9 +258,9 @@ async function handle(query) {
           loginScope = null;
           return showScreen(await adminPanel(query.from));
         }
-        const cfg = { loginId: login.id, memberCode: '' };
+        const cfg = { loginId: login.id };
         const group = { name: login.username, tgId: 0, icon: '🔑' };
-        return lottery(key, { cfg, login, group, mine: await subjectOf(login.id, ''), canSwitch: true, refresh });
+        return lottery(key, { cfg, login, group, mine: await subjectOf(login.id, ''), anyone: true, refresh });
       }
       if (!scopedId) return refuse('Use this in a group.');
     }
@@ -324,16 +334,16 @@ async function handle(query) {
       const paid = await totalsByDay(group.id, { start: dayRange(addDays(first, -6)).start, end: dayRange(first).end });
       return bankDayPicker(now, page, new Set(paid.map((r) => r.day)));
     };
-    // 📥 lottery report in a group (and that group in the panel): its member
+    // 📥 lottery report in a group (and that group in the panel): its people
     // only. Switching to anyone else is the panel's own 📥 (LOTTO, above).
     if (LOTTERY_KEY.test(key)) {
       const cfg = await dailyConfig(group.id);
-      const login = cfg.enabled && cfg.memberCode ? await getLogin(cfg.loginId, { secret: true }) : null;
+      const login = lotteryOn(cfg) ? await getLogin(cfg.loginId, { secret: true }) : null;
       if (!login) {
         return show('📥 មុខងារនេះមិនទាន់បើកសម្រាប់ក្រុមនេះទេ។', { reply_markup: { inline_keyboard: [[{ text: '⬅️ ត្រឡប់ក្រោយ', callback_data: 'BACK' }]] } });
       }
-      // In a group (here or in the panel), only the group's member.
-      return lottery(key, { cfg, login, group, mine: await groupSubject(cfg), canSwitch: false, refresh });
+      // In a group (here or in the panel), only the group's people.
+      return lottery(key, { cfg, login, group, mine: await groupSubject(cfg), refresh });
     }
 
     // 📊 Agent Excel (private admin panel only, checked above): XL lists the agents
@@ -418,7 +428,7 @@ async function handle(query) {
       case 'BANK':
         {
           const cfg = await dailyConfig(group.id);
-          if (cfg.enabled && cfg.memberCode) return showScreen(bankTypePicker());
+          if (lotteryOn(cfg)) return showScreen(bankTypePicker());
         }
       // falls through
       case 'BACK': {
@@ -427,7 +437,7 @@ async function handle(query) {
         // this group's 🛠 managers (and super admins), or whoever added the login.
         const excel = !!scopedId && !!cfg.loginId
           && (manager || ownsLogin(await loginRole(query.from), query.from, await getLogin(cfg.loginId)));
-        const lottery = cfg.enabled && !!cfg.memberCode;
+        const lottery = lotteryOn(cfg);
         const { inline_keyboard } = menuKeyboard(manager, status, lottery, excel);
         // In the private panel: the group's name on top, and a way back to all groups.
         if (scopedId) {

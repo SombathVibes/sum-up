@@ -1,9 +1,9 @@
 // Saves a group's lottery report settings (super admins; managers of the
 // group, with their own logins): on/off, and which
-// login and member it follows.
+// login, and which members and agents under it, it follows.
 
 import { EndpointError } from 'sdk';
-import { checkDaily, dailyConfig, saveDailyConfig } from '../lib/daily.js';
+import { checkDaily, dailyConfig, peopleNames, saveDailyConfig } from '../lib/daily.js';
 import { requireGroup } from '../lib/endpoint.js';
 import { getLogin } from '../lib/logins.js';
 import { ownsLogin } from '../lib/roles.js';
@@ -26,6 +26,6 @@ export default async function (input, ctx) {
     if (e.field) throw new EndpointError(`Check the ${e.field} field.`, { code: 'BAD_FIELD', field: e.field });
     throw e;
   }
-  await logActivity(user, 'group.lottery', group.name ?? String(group.tgId), values.enabled ? `ON · 👤 ${values.memberName || values.memberCode}` : 'OFF');
+  await logActivity(user, 'group.lottery', group.name ?? String(group.tgId), values.enabled ? `ON · ${values.people.length} 👤 ${peopleNames(values.people, 5)}` : 'OFF');
   return { config: await dailyConfig(group.id) };
 }

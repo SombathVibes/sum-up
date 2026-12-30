@@ -50,7 +50,7 @@ A web app inside Telegram for admins (`webapp/`, Vite + React), hosted by Telegr
 
 - **Groups:** search, filter (all / ending soon / expired), sort by name, days left or 30-day total, and a 30-day chart for each group. A group with the lottery report on also shows its last 30 days as **🎰 win/lose · 📤 សាង · 💵 final result**, from saved figures only (no lottery API call for the list).
 - **A group:** any date range (quick buttons or a date picker); when the lottery report is on for the group, a **🎰 របាយការណ៍ឆ្នោត** summary on top: **💵 សរុបចុងក្រោយ** (win/lose less 📤's user share) with how it adds up, then 🎰 and 📤 សាង (bet, payout, profit or loss, each with the change versus the period before), and the days folded (🎰 · 📤 · 💵 per day). The same numbers as 💰 សរុប; today counts with its saved by-draw report until its totals settle (`groupLottery` endpoint, `lib/lotterysum.js`). Then KHR / USD / payment totals with the change versus the period before, a daily chart, a per-bank table, and the payments list with search and paging. **📤 CSV ទៅ chat** sends the range as a CSV file to the admin's private chat with the bot.
-- **A group's ⚙️ ការកំណត់:** one list showing how each thing is set; tap a row to open its page. Lottery rows stay off until the group has a member. Leaving a page with unsaved changes asks first, and Telegram's Back button does the same as ←.
+- **A group's ⚙️ ការកំណត់:** one list showing how each thing is set; tap a row to open its page. Lottery rows stay off until the group has a member or agent. Leaving a page with unsaved changes asks first, and Telegram's Back button does the same as ←.
 - **🔄 Sync** (managers): read its payments again for today, this week, this month or this year (`groupSync`), and for super admins the **📤 daily bank report** switch and its time (`bankAuto`). **📊 Excel / រូបភាព** sends an agent's month **📊 Excel** or day **🖼 images** to the admin's private chat (`agentSend`).
 - **Billing:** expired and ending-soon groups first, each group's history, and Renew (1/3/6/12 months) for managers. Super admins also switch a group's lifetime access here.
 - **Team** (super admins): every admin with their groups; set 👁 view / 🛠 manage / none per group, turn super admin on or off, or remove an admin. **➕** opens the bot's chat at `?start=addadmin`, where Telegram's user picker adds the new admin. Config super admins (`ADMIN_IDS`) can't be changed here, and you can't demote or remove yourself.
@@ -59,9 +59,9 @@ A web app inside Telegram for admins (`webapp/`, Vite + React), hosted by Telegr
 - **Opening it:** set `MINIAPP_URL` in `tgcloud/lib/config.js` to the address `npm run deploy` prints (`https://app<app_id>.tgcloud.ai/`), and the private admin panel gets a **🖥 Admin app** button.
 - **Endpoints** (`tgcloud/endpoints/`): `me`, `groups`, `groupReport`, `groupPayments`, `sendCsv`, `groupHistory`, `renew`, `lifetime`, `team`, `teamRole`, `teamSuper`, `teamRemove`, `settings`, `settingsSave`, `dailyGet`, `dailySave`, `groupLottery`, `logins`, `loginSave`, `loginDelete`, `loginSync`, `loginRun`, `uploadFile`, `bankAuto`, `groupSync`, `agentSend`, `groupLeave`. The page calls them with `Telegram.WebApp.Serverless.call` when it's hosted on `tgcloud.ai`, and with `fetch('/api/<name>')` otherwise (local testing).
 
-## 📥 Lottery report (logins with schedules; groups follow one member)
+## 📥 Lottery report (logins with schedules; groups follow members and agents)
 
-Data comes from the lottery API through **🔑 logins**, and each group follows **one member** under a login.
+Data comes from the lottery API through **🔑 logins**, and each group follows **one or more members and agents** (up to 30) under one login.
 
 **🔑 Logins** (super admins, Mini App **⚙️ ការកំណត់**): add as many as needed. Each has:
 
@@ -84,9 +84,9 @@ Checked against the old one-member and one-agent calls (reports and totals) on a
 
 Nothing is posted to groups; they open 📥 from `/menu`.
 
-**A group** (Mini App: group → **⚙️ ការកំណត់** → **👤 សមាជិករបស់ក្រុម**, super admins and the group's managers): an on/off switch and the member it follows, picked from the members saved under the logins. **In the group, people see only that member:** `/menu` → **📥 របាយការណ៍ឆ្នោត** first asks the report type, **📋 របាយការណ៍ប្រចាំថ្ងៃ** or **💰 របាយការណ៍សរុប**; each opens straight on **today**. 📋 shows the day's saved report (or fetches it then), with ◀ ▶ for the previous/next day, 🔄 ទាញថ្មី to fetch again, and 📅 ថ្ងៃផ្សេង for a day picker (today, yesterday, earlier days a week at a time; • marks saved days). 💰 shows today's totals, with ◀ ▶ and 📅 រយៈពេលផ្សេង for another day, week or month. ⬅️ returns to the type choice.
+**A group** (Mini App: group → **⚙️ ការកំណត់** → **👤 សមាជិក / ភ្នាក់ងារ របស់ក្រុម**, super admins and the group's managers): an on/off switch and the members and agents it follows (an agent counts all its members, so a member under a picked agent isn't added again), picked from those saved under the logins. **In the group, people see only those:** `/menu` → **📥 របាយការណ៍ឆ្នោត** first asks the report type, **📋 របាយការណ៍ប្រចាំថ្ងៃ** or **💰 របាយការណ៍សរុប**; each opens straight on **today**. 📋 shows the day's saved report (or fetches it then), with ◀ ▶ for the previous/next day, 🔄 ទាញថ្មី to fetch again, and 📅 ថ្ងៃផ្សេង for a day picker (today, yesterday, earlier days a week at a time; • marks saved days). 💰 shows today's totals, with ◀ ▶ and 📅 រយៈពេលផ្សេង for another day, week or month. ⬅️ returns to the type choice.
 
-Opening a group (in the group, or from the private admin panel) always shows **only its member**. **Super admins** get their own **📥 របាយការណ៍ឆ្នោត** at the top level of the private admin panel, not tied to a group: it asks **whose** first (with several logins, pick a login before that), then the report type the same way, and **🔀 ប្តូរអ្នក** switches between everyone under the login, each agent and each member. Its buttons carry the login as `L<login id>:<data>`, and its reports show the login (🔑) where a group's show the group. The report call gets `filterByUserCode` and `filterByLevel` for whoever is shown:
+Opening a group (in the group, or from the private admin panel) always shows **only the people it follows**. With several, 📥 first asks whose: all of them added up (with a table of each one's part) or one of them; the Mini App's 🎰 card has the same choice. **Super admins** get their own **📥 របាយការណ៍ឆ្នោត** at the top level of the private admin panel, not tied to a group: it asks **whose** first (with several logins, pick a login before that), then the report type the same way, and **🔀 ប្តូរអ្នក** switches between everyone under the login, each agent and each member. Its buttons carry the login as `L<login id>:<data>`, and its reports show the login (🔑) where a group's show the group. The report call gets `filterByUserCode` and `filterByLevel` for whoever is shown:
 
 | Who | `filterByUserCode` | `filterByLevel` |
 |---|---|---|
@@ -103,7 +103,7 @@ Opening a group (in the group, or from the private admin panel) always shows **o
 **Storage:**
 
 - `lottery_logins`: one row per login, with its token and last run.
-- `group_lottery_settings`: one row per group (on/off, login, member).
+- `group_lottery_settings`: one row per group (on/off, login, `people`: its members and agents as JSON).
 - `draw_reports`: by-draw reports, **one per login, day and subject** (`''` = everyone, else a user code), kept 7 days. Each fetch replaces it, but a failed one keeps the last good one. Older days are fetched again when picked.
 - `agents`: per login, with each agent's members.
 - `agent_daily_totals`: per agent and day.

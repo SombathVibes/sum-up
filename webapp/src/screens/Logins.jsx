@@ -6,7 +6,7 @@
 
 import { useEffect, useState } from 'react';
 import { call } from '../api.js';
-import MemberPicker, { suggest } from '../components/MemberPicker.jsx';
+import MemberPicker, { peopleNames, peopleOf, personOf, suggest } from '../components/MemberPicker.jsx';
 import { SkeletonCard } from '../components/Skeleton.jsx';
 import { ask, leave, useUnsaved } from '../nav.js';
 
@@ -276,11 +276,11 @@ export function PlatformsForm({ platforms, onSaved }) {
 }
 
 // ---------------------------------------------------------------- 🔗 link to groups
-/** One login's 🔗: each of the caller's groups with a member to follow, saved row by row. */
+/** One login's 🔗: each of the caller's groups with the members and agents it follows, saved row by row. */
 function LinkGroups({ login, onClose, onChanged }) {
   const [data, setData] = useState(null);
   const [error, setError] = useState(null);
-  const [picked, setPicked] = useState({}); // tgId → userCode
+  const [picked, setPicked] = useState({}); // tgId → people
   const [busy, setBusy] = useState(null);
   const [notes, setNotes] = useState({});
   const load = () => call('loginLinks', { loginId: login.id }).then(setData, setError);
@@ -288,20 +288,18 @@ function LinkGroups({ login, onClose, onChanged }) {
 
   if (error) return <p className="error small">{error.message}</p>;
   if (!data) return <SkeletonCard lines={3} />;
-  const members = data.people.flatMap((a) => a.members.map((m) => ({ ...m, key: m.userCode, agentCode: a.agentCode, agent: a.agent })));
-  const link = (g, code) => {
-    const m = members.find((x) => x.userCode === code);
-    const config = m
-      ? { enabled: true, loginId: login.id, memberCode: m.userCode, memberName: m.username, agentCode: m.agentCode }
-      : { enabled: false, loginId: 0, memberCode: '', memberName: '', agentCode: '' };
+  const options = peopleOf(data.people);
+  const link = (g, people) => {
+    const config = { enabled: people.length > 0, loginId: people.length ? login.id : 0, people };
     setBusy(g.tgId);
     call('dailySave', { groupId: g.tgId, config })
       .then((r) => {
         setData({ ...data, groups: data.groups.map((x) => (x.tgId === g.tgId ? { ...x, config: r.config } : x)) });
-        setNotes((n) => ({ ...n, [g.tgId]: m ? '✅ បានភ្ជាប់' : '⏸ បានបិទ' }));
+        setPicked((p) => ({ ...p, [g.tgId]: undefined }));
+        setNotes((n) => ({ ...n, [g.tgId]: people.length ? '✅ បានភ្ជាប់' : '⏸ បានបិទ' }));
         onChanged?.();
       })
-      .catch((e) => setNotes((n) => ({ ...n, [g.tgId]: `⚠️ ${e.message}` })))
+      .catch((e) => setNotes((n) => ({ ...n, [g.tgId]: `⚠️ ${e.parameters?.field === 'people' ? 'ជ្រើសច្រើនពេក — យ៉ាងច្រើន 30 នាក់' : e.message}` })))
       .finally(() => setBusy(null));
   };
   const linked = data.groups.filter((g) => g.config.enabled && g.config.loginId === login.id).length;
@@ -312,28 +310,29 @@ function LinkGroups({ login, onClose, onChanged }) {
         <strong className="grow">🔗 ភ្ជាប់ក្រុម · 🔑 {login.username}</strong>
         <button className="icon small" onClick={onClose}>✕</button>
       </div>
-      <p className="muted small">ជ្រើសសមាជិកសម្រាប់ក្រុមនីមួយៗ — ក្នុងក្រុម គេឃើញតែរបាយការណ៍របស់សមាជិកនោះ។ ⭐ = ឈ្មោះស្រដៀងឈ្មោះក្រុម — សូមពិនិត្យមុនចុច ✅។ ភ្ជាប់រួច {kh(linked)}/{kh(data.groups.length)}។</p>
-      {!members.length && <p className="muted small">⚠️ Login នេះមិនទាន់មានសមាជិក — ចុច «🔄 ពិនិត្យ»។</p>}
+      <p className="muted small">ជ្រើសសមាជិក ឬភ្នាក់ងារសម្រាប់ក្រុមនីមួយៗ (បានច្រើននាក់) — ក្នុងក្រុម គេឃើញតែរបាយការណ៍របស់អ្នកទាំងនោះ។ ⭐ = ឈ្មោះស្រដៀងឈ្មោះក្រុម — សូមពិនិត្យមុនចុច ✅។ ភ្ជាប់រួច {kh(linked)}/{kh(data.groups.length)}។</p>
+      {!options.length && <p className="muted small">⚠️ Login នេះមិនទាន់មានសមាជិក — ចុច «🔄 ពិនិត្យ»។</p>}
       {!data.groups.length && <p className="muted small">មិនទាន់មានក្រុមដែលអ្នកគ្រប់គ្រងទេ។</p>}
       {data.groups.map((g) => {
         const mineNow = g.config.enabled && g.config.loginId === login.id;
-        const best = suggest(g.name, members);
-        const value = picked[g.tgId] ?? (mineNow ? g.config.memberCode : best?.userCode ?? '');
+        const best = suggest(g.name, options);
+        const now = mineNow ? g.config.people : [];
+        const value = picked[g.tgId] ?? (mineNow ? now : best ? [personOf(best)] : []);
+        const codes = (list) => list.map((p) => p.code).sort().join();
         return (
           <div key={g.tgId} className="link-row">
             <div className="small"><strong>🏪 {g.name}</strong></div>
             <div className={`small ${mineNow ? 'ok' : 'muted'}`}>
-              {g.locked ? '🔒 ប្រើ Login របស់អ្នកផ្សេង' : mineNow ? `✅ 👤 ${g.config.memberName}` : g.config.enabled ? '↪️ ប្រើ Login ផ្សេង' : '⏸ មិនទាន់ភ្ជាប់'}
+              {g.locked ? '🔒 ប្រើ Login របស់អ្នកផ្សេង' : mineNow ? `✅ ${peopleNames(now)}` : g.config.enabled ? '↪️ ប្រើ Login ផ្សេង' : '⏸ មិនទាន់ភ្ជាប់'}
             </div>
-            {!g.locked && members.length > 0 && (
+            {!g.locked && options.length > 0 && (
               <div className="row top">
-                <MemberPicker members={members} value={value} suggested={best} fallback={mineNow && value === g.config.memberCode ? g.config.memberName : ''}
-                  onPick={(key) => setPicked({ ...picked, [g.tgId]: key })} />
-                {value && value !== (mineNow ? g.config.memberCode : '') && (
+                <MemberPicker options={options} value={value} suggested={best} onChange={(people) => setPicked({ ...picked, [g.tgId]: people })} />
+                {value.length > 0 && codes(value) !== codes(now) && (
                   <button className="btn small" disabled={busy === g.tgId} onClick={() => link(g, value)}>{busy === g.tgId ? '…' : '✅ ភ្ជាប់'}</button>
                 )}
-                {mineNow && value === g.config.memberCode && (
-                  <button className="icon small" disabled={busy === g.tgId} onClick={() => link(g, '')}>បិទ</button>
+                {mineNow && (!value.length || codes(value) === codes(now)) && (
+                  <button className="icon small" disabled={busy === g.tgId} onClick={() => link(g, [])}>បិទ</button>
                 )}
               </div>
             )}

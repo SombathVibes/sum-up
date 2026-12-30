@@ -213,7 +213,8 @@ strong.skt, div.skt { display: block; width: fit-content; }
 .page-head { display: flex; align-items: center; gap: 10px; font-size: 17px; }
 .page-head .icon { background: var(--bg); }
 
-/* Picking a member (components/MemberPicker.jsx) */
+/* Picking members and agents (components/MemberPicker.jsx) */
+.picked { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
 .picker { flex: 1; min-width: 0; }
 .picker-field { display: flex; align-items: center; gap: 8px; min-height: 44px; text-align: left; cursor: pointer; }
 .picker-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }

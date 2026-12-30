@@ -8,7 +8,7 @@ import { addPrompt, adminPanel, teamMemberScreen } from '../lib/admin.js';
 import { TEMPLATE_KEY, TEMPLATE_NAME_KEY, checkTemplate, collectYesterday } from '../lib/agents.js';
 import { accessStatus, recordPayment, subscriptionScreen } from '../lib/billing.js';
 import { TERMS_TEXT, WHITELIST_BOTS } from '../lib/config.js';
-import { dailyConfig } from '../lib/daily.js';
+import { dailyConfig, lotteryOn } from '../lib/daily.js';
 import { listLogins, pushSchedule } from '../lib/logins.js';
 import { runDue } from '../lib/schedule.js';
 import { forwardReceipt, isReceipt } from '../lib/receipts.js';
@@ -152,7 +152,7 @@ export default async function (message) {
           else await sendScreen(chatId, await subscriptionScreen(message.chat, group));
           break;
         }
-        const daily = lottery.enabled && !!lottery.memberCode;
+        const daily = lotteryOn(lottery);
         await api.sendMessage({ chat_id: chatId, text: menuText(status, daily), reply_markup: menuKeyboard(canManage(role), status, daily) });
         break;
       }
