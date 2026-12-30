@@ -4,6 +4,7 @@
 // as 🎰 report and 📤 សាង sides and 💵 the final result, each with the period
 // of the same length before it (lib/lotterysum.js).
 
+import { callBudget } from '../lib/agents.js';
 import { dailyConfig, groupSubject, lotteryOn, subjectLabel } from '../lib/daily.js';
 import { parseRange, requireGroup } from '../lib/endpoint.js';
 import { daysOf, lotteryRange } from '../lib/lotterysum.js';
@@ -21,9 +22,10 @@ export default async function (input, ctx) {
   const who = all.people?.find((p) => p.key === input.who) ?? all;
   const choices = all.people?.map((p) => ({ key: p.key, kind: p.kind, name: p.name })) ?? null;
   // This period and the one before it, at once.
+  const budget = callBudget();
   const [cur, prev] = await Promise.all([
-    lotteryRange(who, daysOf(range.start, range.end)).catch((e) => ({ failed: e })),
-    lotteryRange(who, daysOf(range.start - length, range.start - 1)).catch(() => null),
+    lotteryRange(who, daysOf(range.start, range.end), { budget }).catch((e) => ({ failed: e })),
+    lotteryRange(who, daysOf(range.start - length, range.start - 1), { budget }).catch(() => null),
   ]);
   if (cur.failed) return { enabled: true, member: subjectLabel(who), choices, error: cur.failed.message };
   const before = prev && !prev.missing ? prev : null;

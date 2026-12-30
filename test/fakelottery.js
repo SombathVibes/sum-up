@@ -46,14 +46,16 @@ export function lottery(input, init) {
     const users = (level === 'agent' ? AGENTS.map((a) => ({ code: a.code, name: a.name, sum: a.members.reduce((n, [c]) => n + Number(c), 0) }))
       : members.map((m) => ({ ...m, sum: Number(m.code) }))).filter((u) => !only || u.code === only);
     const day = q.get('filterByDate');
+    // November's days sell in every lottery: the most calls a day can take.
+    const lotteries = day.startsWith('2026-11') ? ['LEAP', 'VN1', 'VN2', 'TN', 'KH', 'SC', 'TH', 'KP'] : ['LEAP'];
     const rows = users.flatMap((u) => ['10:30', '16:30'].map((t) => ({
       username: u.name, drawAtPP: `${day} ${t}:00`, drawCode: t, betAmountKhr: (send ? 100 : 1000) * u.sum, commissionKhr: (send ? 100 : 1000) * u.sum,
       rewardAmountKhr: send ? 0 : 100 * u.sum, winLoseAmountKhr: (send ? 100 : 900) * u.sum, winLoseAmountKhrUser: 40 * u.sum, winLoseAmountKhrCompany: 60 * u.sum,
       userSendShare: '40%', companySendShare: '60%',
     })));
     const sum = (k) => rows.reduce((n, r) => n + r[k], 0);
-    const summary = { ...Object.fromEntries(['commissionKhr', 'rewardAmountKhr', 'winLoseAmountKhr', 'winLoseAmountKhrUser', 'winLoseAmountKhrCompany'].map((k) => [k, sum(k)])), userSendShare: '40%', companySendShare: '60%' };
-    return Response.json({ data: { items: [{ lotteryType: 'LEAP', upperLineSale: { lotteryType: 'LEAP', date: day, summary, items: rows } }], upperSummary: {}, underSummary: { totalAmounts: [] } } });
+    const summary = { betAmount2DKhr: sum('betAmountKhr'), ...Object.fromEntries(['commissionKhr', 'rewardAmountKhr', 'winLoseAmountKhr', 'winLoseAmountKhrUser', 'winLoseAmountKhrCompany'].map((k) => [k, sum(k)])), userSendShare: '40%', companySendShare: '60%' };
+    return Response.json({ data: { items: lotteries.map((lotteryType) => ({ lotteryType, upperLineSale: { lotteryType, date: day, summary, items: rows } })), upperSummary: {}, underSummary: { totalAmounts: [] } } });
   }
   return Response.json({ data: {} });
 }

@@ -64,8 +64,8 @@ async function tell(userId, text) {
   await api.sendMessage({ chat_id: userId, text: text.slice(0, 4000) }).catch((e) => console.error('auto-send notice', userId, e?.message ?? e));
 }
 
-/** One agent's `day` into a chat: the 🖼 album and/or its month's 📊 Excel. Returns problems ([] when all went). */
-export async function sendAgent(login, agent, chatId, day, { sendImage, sendExcel, groupId }) {
+/** One agent's `day` into a chat: the 🖼 album and/or its month's 📊 Excel. Returns problems ([] when all went); onProgress({ done, total }): an Excel with days still to fetch. */
+export async function sendAgent(login, agent, chatId, day, { sendImage, sendExcel, groupId, onProgress }) {
   const problems = [];
   if (sendImage) {
     try {
@@ -84,6 +84,7 @@ export async function sendAgent(login, agent, chatId, day, { sendImage, sendExce
   if (sendExcel) {
     try {
       const screen = await sendAgentExcel(login, agent, day.slice(0, 7), chatId, api, InputFile, true, { groupId });
+      if (screen.progress) onProgress?.(screen.progress);
       if (!screen.text.startsWith('✅')) problems.push(`📊 ${agent.username}: ${screen.text}`);
       else if (screen.cloudError) problems.push(`☁️ ${agent.username}: ${screen.cloudError}`);
     } catch (e) {

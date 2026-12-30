@@ -10,7 +10,7 @@
 // TOT_M_<YYYY-MM>_<who>, TOTWHO (change whose); a trailing '!' (🔄) fetches
 // today again instead of using its 5-minute-old row.
 
-import { subjectTotals } from './agents.js';
+import { callBudget, subjectTotals } from './agents.js';
 import { addDays, addMonths, dayKey, monthKey, parseDayKey, parseMonthKey, startOf, today } from './dates.js';
 import { peopleTable, resultHead, subjectLabel, subjectToken } from './daily.js';
 import { col, Doc } from './rich.js';
@@ -120,7 +120,8 @@ export function totalsPicker(who, { canSwitch = false } = {}) {
 export async function totalsScreen(who, data, { refresh = false, canSwitch = false } = {}) {
   const p = periodOf(data);
   if (!p) return totalsPicker(who, { canSwitch });
-  const [cur, prev] = await Promise.all([subjectTotals(who, p.days, { refresh }), subjectTotals(who, previousDays(p)).catch(() => null)]);
+  const budget = callBudget(); // both periods in one Worker run
+  const [cur, prev] = await Promise.all([subjectTotals(who, p.days, { budget, refresh }), subjectTotals(who, previousDays(p), { budget }).catch(() => null)]);
   const r = cur.report;
   const s = cur.send;
   const doc = new Doc()

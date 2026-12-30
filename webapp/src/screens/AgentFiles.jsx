@@ -15,13 +15,25 @@ export default function AgentFiles({ group, agents }) {
   const [note, setNote] = useState(null);
   if (!agents.length) return <section className="card"><p className="muted small">មិនទាន់មានបញ្ជីភ្នាក់ងារ — ចុច «🔄 ពិនិត្យ» នៅ 🔑 Login។</p></section>;
 
-  const send = (kind) => {
+  const send = async (kind) => {
     setBusy(kind);
     setNote('⏳ កំពុងរៀបចំ…');
-    call('agentSend', { groupId: group.tgId, agentId, kind, ...(kind === 'excel' ? { month } : { day }) })
-      .then((r) => setNote([r.sent && '✅ បានផ្ញើទៅ chat ផ្ទាល់របស់អ្នក', ...r.problems].filter(Boolean).join('\n')))
-      .catch((e) => setNote(`⚠️ ${e.message}`))
-      .finally(() => setBusy(null));
+    try {
+      // A month with many days to fetch comes in parts: asked again as long as days are added.
+      for (let done = -1; ;) {
+        const r = await call('agentSend', { groupId: group.tgId, agentId, kind, ...(kind === 'excel' ? { month } : { day }) });
+        if (r.progress && r.progress.done > done) {
+          done = r.progress.done;
+          setNote(`⏳ កំពុងទាញទិន្នន័យ ${done}/${r.progress.total} ថ្ងៃ… សូមកុំបិទទំព័រនេះ`);
+          continue;
+        }
+        setNote([r.sent && '✅ បានផ្ញើទៅ chat ផ្ទាល់របស់អ្នក', ...r.problems].filter(Boolean).join('\n'));
+        break;
+      }
+    } catch (e) {
+      setNote(`⚠️ ${e.message}`);
+    }
+    setBusy(null);
   };
 
   return (

@@ -26,14 +26,14 @@ const pick = (t) => ({ bet: t.commissionKhr, reward: t.rewardAmountKhr, wl: t.wi
  * final win/lose. Missing days are fetched (the group screen); `saved`: saved
  * days only (the group list).
  */
-export async function lotteryRange(who, days, { saved = false } = {}) {
+export async function lotteryRange(who, days, { saved = false, budget } = {}) {
   const todayKey = dayKey(today());
   // Today is never fetched: its total report stays empty until the day settles,
   // and the saved by-draw report stands in for it (below). Fetching it anyway
   // cost the Mini App's lottery card ~1.4 s of lottery API calls per open.
   const past = days.filter((d) => d !== todayKey);
   const [cur, row] = await Promise.all([
-    saved ? savedSubjectTotals(who, days) : subjectTotals(who, past, { savedFirst: true }),
+    saved ? savedSubjectTotals(who, days) : subjectTotals(who, past, { savedFirst: true, budget }),
     days.includes(todayKey) ? savedReport(todayKey, who) : null,
   ]);
   const side = (field, send) => {

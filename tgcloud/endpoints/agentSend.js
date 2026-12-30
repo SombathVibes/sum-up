@@ -1,7 +1,7 @@
 // 📊 / 🖼 Sends one agent's month Excel or day images to the caller's private
 // chat with the bot (the group's managers), like the private panel's 📊 Excel
-// ភ្នាក់ងារ. { sent, problems }: a long month may need asking again, which the
-// problem text says.
+// ភ្នាក់ងារ. { sent, problems, progress }: a month with many days to fetch takes
+// several calls (each saves what it got); progress { done, total } says to ask again.
 
 import { EndpointError } from 'sdk';
 import { getAgent, imageDays } from '../lib/agents.js';
@@ -25,10 +25,11 @@ export default async function (input, ctx) {
   const day = excel ? `${input.month}-01` : String(input.day ?? '');
   if (!parseDayKey(day) || day < span.first || day > span.today) throw new EndpointError('Pick a date.', { code: 'BAD_RANGE' });
 
-  const problems = await sendAgent(login, agent, user.id, day, { sendImage: !excel, sendExcel: excel, groupId: group.id });
+  let progress = null;
+  const problems = await sendAgent(login, agent, user.id, day, { sendImage: !excel, sendExcel: excel, groupId: group.id, onProgress: (p) => { progress = p; } });
   if (problems.some((p) => /forbidden|chat not found/i.test(p))) {
     throw new EndpointError('សូមបើក chat ជាមួយ bot ហើយចុច Start ជាមុន ទើប bot អាចផ្ញើទៅអ្នកបាន។', { code: 'NO_CHAT' });
   }
   // ☁️ alone: the file came, only its Google Drive copy failed.
-  return { sent: problems.every((p) => p.startsWith('☁️')), problems };
+  return { sent: problems.every((p) => p.startsWith('☁️')), problems, progress };
 }

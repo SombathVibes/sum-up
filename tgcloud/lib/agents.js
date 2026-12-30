@@ -203,8 +203,26 @@ const soldTypes = (daily) => [...new Set(Object.keys(daily).map((cell) => ROWS[c
  */
 const protestField = (protests, mine) => (Array.isArray(protests) ? { p: protestRows(protests, mine) } : protests === null ? { pTry: now() } : {});
 const PROTEST_RETRY_S = 6 * 3600;
-/** ticket-report calls one collectDays may spend on days saved without their protests (a Worker run has 50 requests on the free plan). */
-const PROTEST_CALLS = 30;
+/**
+ * A Worker run may make 50 requests on the free plan, and a day takes up to
+ * DAY_CALLS (its three reports, and ticket-report once per lottery). So a run
+ * shares one budget of RUN_CALLS, the rest being left for signing in and
+ * Telegram; days that don't fit count as missing and wait for the next run.
+ */
+const RUN_CALLS = 38;
+const DAY_CALLS = 11;
+export const callBudget = () => ({ left: RUN_CALLS });
+
+/** Runs `fn(json)` with `calls` set aside from the budget; those it didn't use go back. */
+async function spend(budget, calls, json, fn) {
+  let used = 0;
+  budget.left -= calls;
+  try {
+    return await fn((path, params) => { used++; return json(path, params); });
+  } finally {
+    budget.left += calls - used;
+  }
+}
 /** Does a saved day still need its protests (saved before them, or their fetch failed)? */
 const needsProtests = (data) => !Array.isArray(data.p) && !(data.pTry && now() - data.pTry < PROTEST_RETRY_S);
 
@@ -351,11 +369,11 @@ const monthDays = (month) => {
 /**
  * Makes sure an agent's `days` ('YYYY-MM-DD', up to today) are saved and
  * current (isCurrent; `refresh`: today again regardless), fetching the rest
- * until `budgetMs` runs out. Returns { days: Map(day → data), missing,
+ * until `budgetMs` or `budget` (callBudget) runs out. Returns { days: Map(day → data), missing,
  * total, members, error } (missing > 0: run again; error: why the last day
  * failed).
  */
-export async function collectDays(login, agent, wanted, { budgetMs = 12000, refresh = false, savedFirst = false } = {}) {
+export async function collectDays(login, agent, wanted, { budget = callBudget(), budgetMs = 12000, refresh = false, savedFirst = false } = {}) {
   const started = Date.now();
   const todayKey = dayKey(today());
   const days = [...new Set(wanted)].filter((d) => d <= todayKey).sort();
@@ -377,10 +395,10 @@ export async function collectDays(login, agent, wanted, { budgetMs = 12000, refr
   const { json } = sessionFor(login);
   let error = null;
   for (const day of [...stale]) {
-    if (Date.now() - started > budgetMs) break;
+    if (Date.now() - started > budgetMs || budget.left < DAY_CALLS) break;
     let data;
     try {
-      data = await fetchDay(json, agent, day);
+      data = await spend(budget, DAY_CALLS, json, (counted) => fetchDay(counted, agent, day));
     } catch (e) {
       error = `${day}: ${e.message}`; // keep what was collected; the user can run it again
       break;
@@ -395,14 +413,12 @@ export async function collectDays(login, agent, wanted, { budgetMs = 12000, refr
   // Days saved without their protests: only those fetched (a few calls a day),
   // while the run has requests and time left; the rest count as missing, so
   // the user taps again.
-  let calls = 0;
-  const counted = async (path, params) => { calls++; return json(path, params); };
   for (const day of [...noProtests].filter((d) => !stale.has(d))) {
     const data = saved.get(day);
     const types = soldTypes(data.daily ?? {});
-    if (calls + types.length > PROTEST_CALLS || Date.now() - started > budgetMs) break;
+    if (budget.left < types.length || Date.now() - started > budgetMs) break;
     const mine = new Set((await membersOf(json, agent)).map((m) => m.userCode));
-    const fresh = { ...data, ...protestField(await fetchProtests(counted, day, types), mine) };
+    const fresh = { ...data, ...protestField(await spend(budget, types.length, json, (counted) => fetchProtests(counted, day, types)), mine) };
     if (needsProtests(fresh) && !fresh.pTry) break; // out of requests: next time
     if (Array.isArray(fresh.p)) delete fresh.pTry;
     await db.update(agentDailyTotals).set({ data: JSON.stringify(fresh) })
@@ -504,11 +520,11 @@ function adder({ people, of }) {
  * the matching members' rows, so everyone/an agent is all its members.
  * Returns { report, send, perDay: [{ day, report, send }], people, missing, error }.
  */
-export async function subjectTotals(who, days, opts) {
+export async function subjectTotals(who, days, { budget = callBudget(), ...opts } = {}) {
   return addLogins(who, async (part) => {
     const login = await getLogin(part.loginId, { secret: true });
     if (!login) throw new Error('The lottery login was deleted.');
-    return loginTotals(login, part, days, opts);
+    return loginTotals(login, part, days, { ...opts, budget });
   });
 }
 
@@ -535,7 +551,7 @@ async function addLogins(who, totals) {
 }
 
 /** subjectTotals for people under one login (with secret). */
-async function loginTotals(login, who, days, { refresh = false, savedFirst = false, budgetMs = 12000 } = {}) {
+async function loginTotals(login, who, days, { budget, refresh = false, savedFirst = false, budgetMs = 12000 } = {}) {
   const rows = rowsOf(who);
   const has = (list, code) => list.some((a) => a.userCode === code);
   let list = await loginAgents(login.id);
@@ -550,7 +566,7 @@ async function loginTotals(login, who, days, { refresh = false, savedFirst = fal
   let missing = 0;
   let error = null;
   for (const agent of wanted) {
-    const r = await collectDays(login, agent, days, { refresh, savedFirst, budgetMs: Math.max(1000, budgetMs - (Date.now() - started)) });
+    const r = await collectDays(login, agent, days, { budget, refresh, savedFirst, budgetMs: Math.max(1000, budgetMs - (Date.now() - started)) });
     missing = Math.max(missing, r.missing);
     error ??= r.error;
     for (const [day, data] of r.days) sum.add(agent, day, data);
@@ -592,10 +608,11 @@ export async function collectYesterday(logins) {
   const { y, m } = today();
   const cutoff = new Date(Date.UTC(y, m - 1 - KEEP_MONTHS, 1)).toISOString().slice(0, 10);
   await db.delete(agentDailyTotals).where(lt(agentDailyTotals.day, cutoff)).run();
+  const budget = callBudget();
   for (const login of logins) {
     for (const agent of await loginAgents(login.id)) {
       // collectDays skips it when it's already saved and final.
-      const r = await collectDays(login, agent, [yesterday]).catch((e) => ({ error: e.message }));
+      const r = await collectDays(login, agent, [yesterday], { budget }).catch((e) => ({ error: e.message }));
       if (r.error) console.error(`agent day ${agent.username} ${yesterday} failed`, r.error);
     }
   }
@@ -824,7 +841,7 @@ export async function sendAgentExcel(login, agent, month, chatId, api, InputFile
   const r = await collectMonth(login, agent, month);
   if (r.missing) {
     const why = r.error ? `\n⚠️ ${r.error.slice(0, 200)}` : '';
-    return { text: `⏳ បានទាញ ${r.total - r.missing}/${r.total} ថ្ងៃ — ចុច «🔄 ម្ដងទៀត» ដើម្បីបន្ត។${why}`, reply_markup: back };
+    return { text: `⏳ បានទាញ ${r.total - r.missing}/${r.total} ថ្ងៃ — ចុច «🔄 ម្ដងទៀត» ដើម្បីបន្ត។${why}`, reply_markup: back, progress: { done: r.total - r.missing, total: r.total } };
   }
   const caption = `📊 ${agent.username} · ${monthLabel(month)}${r.total ? ` · ទិន្នន័យដល់ថ្ងៃ ${[...r.days.keys()].sort().at(-1).split('-').reverse().join('/')}` : ' · មិនទាន់មានថ្ងៃចប់'}`;
   // The same month with the same data (and template) as last time: Telegram

@@ -31,7 +31,7 @@ const schema = await im('tgcloud/schema.js');
 open(':memory:', schema);
 const { db } = await im(SDK.sdk);
 const daily = await im('tgcloud/lib/daily.js');
-const { loginsOverview, memberOptions, subjectTotals } = await im('tgcloud/lib/agents.js');
+const { callBudget, collectDays, getAgent, loginsOverview, memberOptions, subjectTotals } = await im('tgcloud/lib/agents.js');
 const { lotteryRange } = await im('tgcloud/lib/lotterysum.js');
 const { getLogin } = await im('tgcloud/lib/logins.js');
 const { runLogin } = await im('tgcloud/lib/schedule.js');
@@ -149,6 +149,26 @@ assert.deepEqual(own.people.map((a) => [a.agent, a.agentCode, a.agentNick, a.mem
 assert.deepEqual((await memberOptions(login)).map((a) => a.agent), ['agentA', 'agentB']);
 const ownRun = await runLogin(await getLogin(2, { secret: true }), TODAY);
 assert.deepEqual([ownRun.agents.error, ownRun.members.error, ownRun.totalsError], [null, null, null]);
+
+// Many days at once: a run stays within its requests, and the next ones finish it.
+const long = Array.from({ length: 30 }, (_, i) => `2026-11-${String(i + 1).padStart(2, '0')}`);
+const a1 = await getAgent(1);
+let left = 30;
+let runs = 0;
+while (left && runs < 40) {
+  calls.length = 0;
+  const r = await collectDays(login, a1, long);
+  assert.ok(calls.length <= 40 && r.missing < left && r.error === null, `${calls.length} calls, ${r.missing} missing`);
+  left = r.missing;
+  runs += 1;
+}
+assert.ok(left === 0 && runs >= 8, `${runs} runs`); // 11 calls a day, 3 days a run
+// Two agents and two periods sharing one budget stay within it together.
+await db.delete(schema.agentDailyTotals).run();
+calls.length = 0;
+const shared = callBudget();
+const halves = await Promise.all([long.slice(0, 15), long.slice(15)].map((d) => subjectTotals(who, d, { budget: shared })));
+assert.ok(calls.length <= 40 && halves.some((h) => h.missing) && shared.left >= 0, `${calls.length} calls`);
 
 // People under different logins in one group: an agent from each, added up.
 await dailySave({ groupId: -1, config: { enabled: true, people: [agent('100', 'agentA', 1), agent('200', 'agentB', 2)] } }, ctx);
