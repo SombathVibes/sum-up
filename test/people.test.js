@@ -38,10 +38,10 @@ const schema = await im('tgcloud/schema.js');
 open(':memory:', schema);
 const { db } = await im(SDK.sdk);
 const daily = await im('tgcloud/lib/daily.js');
-const { callBudget, collectDays, getAgent, loginsOverview, memberOptions, subjectTotals } = await im('tgcloud/lib/agents.js');
+const { callBudget, collectDays, collectMonth, getAgent, loginsOverview, memberOptions, subjectTotals } = await im('tgcloud/lib/agents.js');
 const { lotteryRange } = await im('tgcloud/lib/lotterysum.js');
 const { getLogin } = await im('tgcloud/lib/logins.js');
-const { runLogin } = await im('tgcloud/lib/schedule.js');
+const { runDue, runLogin } = await im('tgcloud/lib/schedule.js');
 const { getGroup, upsertGroup } = await im('tgcloud/lib/store.js');
 const { ADMIN_IDS } = await im('tgcloud/lib/config.js');
 const onCallback = (await im('tgcloud/handlers/callback_query.js')).default;
@@ -234,6 +234,27 @@ await db.update(schema.groups).set({ lifetime: true, status: 'left' }).run();
 await assert.rejects(file({ to: 'group' }), /មិននៅក្នុងក្រុម/);
 await db.update(schema.groups).set({ status: 'active' }).run();
 assert.equal(albums().length, 3); // the refused ones never got there, bar the kicked one
+
+// 📤 The auto-send's Excel has today so far; the one asked for stops at yesterday.
+const lastDay = (r) => [r.missing, [...r.days.keys()].sort().at(-1)];
+assert.deepEqual(lastDay(await collectMonth(login, a1, '2026-12')), [0, PAST]);
+assert.deepEqual(lastDay(await collectMonth(login, a1, '2026-12', { withToday: true })), [0, TODAY]);
+// Today out of reach (no requests left): the month goes without it.
+await db.delete(schema.agentDailyTotals).where(eq(schema.agentDailyTotals.day, TODAY)).run();
+assert.deepEqual(lastDay(await collectMonth(login, a1, '2026-12', { withToday: true, budget: { left: 0 } })), [0, PAST]);
+// One at a time, each once: two logins' runs, then two groups' files.
+await db.update(schema.lotteryLogins).set({ enabled: true, times: '19:00', ranDay: '', ranSlot: '' }).run();
+const runs1 = [];
+for (let i = 0; i < 3; i++) runs1.push((await runDue({ limit: 1 })).map((r) => r.login.id));
+assert.deepEqual(runs1, [[1], [2], []]);
+const { runAutoSends } = await im('tgcloud/lib/autosend.js');
+await upsertGroup(-2, 'H');
+const h = await getGroup(-2);
+await dailySave({ groupId: -2, config: { enabled: true, people: [agent('100', 'agentA', 1)] } }, ctx);
+for (const id of [g.id, h.id]) await db.insert(schema.groupAutoSend).values({ groupId: id, enabled: true, time: '19:30', agentIds: '[1]', sendImage: true, sendExcel: false, setBy: 1 }).run();
+sent.length = 0;
+for (const n of [1, 1, 0]) assert.equal(await runAutoSends({ limit: 1 }), n);
+assert.deepEqual(albums(), [-1, -2]);
 
 // A login deleted: only its people go; the last one switches the group off.
 await daily.dropLoginFromGroups(1);

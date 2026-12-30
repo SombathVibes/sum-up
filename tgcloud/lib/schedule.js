@@ -79,13 +79,14 @@ export async function runLogin(login, day = dayKey(today())) {
   return { reports, members, agents: { count: agents.count, error: agents.error }, totalsError };
 }
 
-/** /dailyrun: every enabled login whose latest passed time hasn't run yet today. Returns [{ login, reports, totalsError }]. */
-export async function runDue() {
+/** /dailyrun: every enabled login whose latest passed time hasn't run yet today (at most `limit` of them; the others next time). Returns [{ login, reports, totalsError }]. */
+export async function runDue({ limit = Infinity } = {}) {
   const day = dayKey(today());
   const hhmm = nowHHMM();
   const done = [];
   await pruneSnapshots();
   for (const login of await listLogins({ secret: true })) {
+    if (done.length >= limit) break;
     if (!login.enabled || !login.baseUrl) continue;
     const slot = login.times.filter((t) => t <= hhmm).at(-1);
     if (!slot || (login.ranDay === day && login.ranSlot >= slot)) continue;

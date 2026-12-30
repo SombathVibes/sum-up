@@ -168,18 +168,20 @@ export default {
         return null;
       }
     };
+    // A run has 50 requests on the free plan, so what takes many goes one a
+    // minute: one login, else one group's auto-send, else yesterday's days.
     ctx.waitUntil((async () => {
-      const ran = (await job('lottery runs', runDue)) ?? [];
+      const ran = (await job('lottery runs', () => runDue({ limit: 1 }))) ?? [];
       for (const { login, reports, totalsError } of ran) {
         const failed = reports.filter((r) => !r.ok).length;
         console.log(`${failed || totalsError ? '✗' : '✓'} lottery login ${login.username}: ${reports.length - failed}/${reports.length} reports${totalsError ? ` · totals: ${totalsError}` : ''}`);
       }
       await job('login alerts', () => alertRunProblems(ran));
       await job('big-day alerts', checkBigDays);
-      const sent = await job('auto-send', runAutoSends);
+      const sent = ran.length ? 0 : await job('auto-send', () => runAutoSends({ limit: 1 }));
       const bank = await job('bank auto', runBankAuto);
       await job('renew reminders', remindRenewals);
-      await job('yesterday', async () => collectYesterday((await listLogins({ secret: true })).filter((l) => l.enabled && l.baseUrl)));
+      if (!ran.length && !sent) await job('yesterday', async () => collectYesterday((await listLogins({ secret: true })).filter((l) => l.enabled && l.baseUrl)));
       // Once a day is plenty: just after midnight.
       if (new Date(event.scheduledTime + 7 * 3600 * 1000).toISOString().slice(11, 16) === '00:05') await job('activity prune', pruneActivity);
       console.log(`✓ scheduled (${event.cron}): ${ran.length} login run(s), ${sent ?? 0} auto-send(s), ${bank ?? 0} bank report(s)`);

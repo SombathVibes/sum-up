@@ -1,6 +1,6 @@
 // 📤 Auto-send: at a group's chosen time each day the bot posts today's report
 // for the agents picked for it — the 🖼 album (day sheet + member report) and/or
-// the month's 📊 Excel — into the group (the cron, every minute: runAutoSends).
+// the month's 📊 Excel (today so far included) — into the group (the cron, every minute: runAutoSends).
 // Set in the Mini App (the group's ⚙️ settings) by a super admin or a manager
 // of the group with their own login. Each group, and each agent in it, is
 // sent on its own: one failing doesn't stop the others, and what failed goes
@@ -9,7 +9,7 @@
 import { api, db, InputFile, renderImages } from 'sdk';
 import { and, eq, lte, ne } from 'sdk/db';
 import { groupAutoSend } from '../schema.js';
-import { agentDayImages, getAgent, sendAgentExcel } from './agents.js';
+import { agentDayImages, callBudget, getAgent, sendAgentExcel } from './agents.js';
 import { dailyConfig } from './daily.js';
 import { dayKey, today } from './dates.js';
 import { getLogin, nowHHMM } from './logins.js';
@@ -64,12 +64,12 @@ async function tell(userId, text) {
   await api.sendMessage({ chat_id: userId, text: text.slice(0, 4000) }).catch((e) => console.error('auto-send notice', userId, e?.message ?? e));
 }
 
-/** One agent's `day` into a chat: the 🖼 album and/or its month's 📊 Excel. Returns problems ([] when all went); onProgress({ done, total }): days still to fetch first. */
-export async function sendAgent(login, agent, chatId, day, { sendImage, sendExcel, groupId, onProgress }) {
+/** One agent's `day` into a chat: the 🖼 album and/or its month's 📊 Excel. Returns problems ([] when all went); onProgress({ done, total }): days still to fetch first; withToday: the Excel takes today so far too; budget: callBudget, shared by several agents. */
+export async function sendAgent(login, agent, chatId, day, { sendImage, sendExcel, groupId, withToday, budget, onProgress }) {
   const problems = [];
   if (sendImage) {
     try {
-      const img = await agentDayImages(login, agent, day, renderImages, { refresh: true });
+      const img = await agentDayImages(login, agent, day, renderImages, { refresh: true, budget });
       if (img.progress) onProgress?.(img.progress);
       if (img.text) problems.push(`🖼 ${agent.username}: ${img.text}`);
       else {
@@ -84,7 +84,7 @@ export async function sendAgent(login, agent, chatId, day, { sendImage, sendExce
   }
   if (sendExcel) {
     try {
-      const screen = await sendAgentExcel(login, agent, day.slice(0, 7), chatId, api, InputFile, true, { groupId });
+      const screen = await sendAgentExcel(login, agent, day.slice(0, 7), chatId, api, InputFile, true, { groupId, withToday, budget });
       if (screen.progress) onProgress?.(screen.progress);
       if (!screen.text.startsWith('✅')) problems.push(`📊 ${agent.username}: ${screen.text}`);
       else if (screen.cloudError) problems.push(`☁️ ${agent.username}: ${screen.cloudError}`);
@@ -104,14 +104,16 @@ async function sendGroup(row, day) {
   const cfg = await dailyConfig(group.id);
   if (!cfg.loginId) return [`🏪 ${name}: មិនមាន Login ឆ្នោត — មិនបានផ្ញើ។`];
   const problems = [];
-  for (const id of parseIds(row.agentIds)) {
+  const ids = parseIds(row.agentIds);
+  const budget = callBudget(2 * ids.length); // the rest of the run's requests send the files
+  for (const id of ids) {
     const agent = await getAgent(id);
     const login = cfg.loginIds.includes(agent?.loginId) ? await getLogin(agent.loginId, { secret: true }) : null;
     if (!login) {
       problems.push(`🏪 ${name}: ភ្នាក់ងារ #${id} មិននៅក្រោម Login របស់ក្រុមនេះទៀតទេ។`);
       continue;
     }
-    problems.push(...(await sendAgent(login, agent, group.tgId, day, row)));
+    problems.push(...(await sendAgent(login, agent, group.tgId, day, { ...row, withToday: true, budget })));
   }
   return problems.map((p) => (p.startsWith('🏪') ? p : `🏪 ${name} · ${p}`));
 }
@@ -119,15 +121,16 @@ async function sendGroup(row, day) {
 /**
  * The cron: every group whose time has come today and hasn't been sent yet
  * (a missed minute catches up later the same day). Each is marked sent first,
- * so a slow run never sends twice.
+ * so a slow run never sends twice. `limit`: at most so many groups this time
+ * (the others on the next minutes), as a Worker run has few requests.
  */
-export async function runAutoSends() {
+export async function runAutoSends({ limit = Infinity } = {}) {
   const day = dayKey(today());
   const due = await db.select().from(groupAutoSend)
     .where(and(eq(groupAutoSend.enabled, true), ne(groupAutoSend.sentDay, day), lte(groupAutoSend.time, nowHHMM())))
     .all();
   let sent = 0;
-  for (const row of due) {
+  for (const row of due.slice(0, limit)) {
     await db.update(groupAutoSend).set({ sentDay: day }).where(eq(groupAutoSend.groupId, row.groupId)).run();
     try {
       const problems = await sendGroup(row, day);

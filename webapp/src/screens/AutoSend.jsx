@@ -54,7 +54,7 @@ export default function AutoSend({ group, initial, agents }) {
       <div className="small">ផ្ញើ</div>
       <div className="checks">
         <label className="check"><input type="checkbox" checked={form.sendImage} onChange={(e) => set({ sendImage: e.target.checked })} /> 🖼 រូបភាព <span className="muted small">(ថ្ងៃនេះ)</span></label>
-        <label className="check"><input type="checkbox" checked={form.sendExcel} onChange={(e) => set({ sendExcel: e.target.checked })} /> 📊 Excel <span className="muted small">(ខែនេះ ដល់ម្សិលមិញ)</span></label>
+        <label className="check"><input type="checkbox" checked={form.sendExcel} onChange={(e) => set({ sendExcel: e.target.checked })} /> 📊 Excel <span className="muted small">(ខែនេះ រួមទាំងថ្ងៃនេះ)</span></label>
       </div>
 
       <div className="small">🧑‍💼 ភ្នាក់ងារ</div>

@@ -211,7 +211,7 @@ const PROTEST_RETRY_S = 6 * 3600;
  */
 const RUN_CALLS = 38;
 const DAY_CALLS = 11;
-export const callBudget = () => ({ left: RUN_CALLS });
+export const callBudget = (reserve = 0) => ({ left: RUN_CALLS - reserve });
 
 /** Runs `fn(json)` with `calls` set aside from the budget; those it didn't use go back. */
 async function spend(budget, calls, json, fn) {
@@ -369,8 +369,8 @@ const monthDays = (month) => {
 /**
  * Makes sure an agent's `days` ('YYYY-MM-DD', up to today) are saved and
  * current (isCurrent; `refresh`: today again regardless), fetching the rest
- * until `budgetMs` or `budget` (callBudget) runs out. Returns { days: Map(day → data), missing,
- * total, members, error } (missing > 0: run again; error: why the last day
+ * until `budgetMs` or `budget` (callBudget) runs out. Returns { days: Map(day → data), gaps
+ * (the days missing), missing (how many), total, members, error } (missing > 0: run again; error: why the last day
  * failed).
  */
 export async function collectDays(login, agent, wanted, { budget = callBudget(), budgetMs = 12000, refresh = false, savedFirst = false } = {}) {
@@ -426,14 +426,20 @@ export async function collectDays(login, agent, wanted, { budget = callBudget(),
     saved.set(day, fresh);
     noProtests.delete(day);
   }
-  const missing = days.filter((d) => !saved.has(d) || noProtests.has(d)).length;
-  return { days: saved, missing, total: days.length, members: await membersOf(json, agent), error };
+  const gaps = days.filter((d) => !saved.has(d) || noProtests.has(d));
+  return { days: saved, gaps, missing: gaps.length, total: days.length, members: await membersOf(json, agent), error };
 }
 
-/** collectDays for a month ('YYYY-MM') up to yesterday: the Excel (a day goes in once it's over). */
-export const collectMonth = (login, agent, month) => {
-  const yesterday = dayKey(addDays(today(), -1));
-  return collectDays(login, agent, monthDays(month).filter((d) => d <= yesterday));
+/**
+ * collectDays for a month ('YYYY-MM') up to yesterday: the Excel (a day goes in
+ * once it's over). `withToday`: today so far as well (📤 auto-send); when it
+ * can't be fetched, the month still goes without it.
+ */
+export const collectMonth = async (login, agent, month, { withToday = false, budget } = {}) => {
+  const todayKey = dayKey(today());
+  const r = await collectDays(login, agent, monthDays(month).filter((d) => (withToday ? d <= todayKey : d < todayKey)), { budget });
+  if (r.gaps.length === 1 && r.gaps[0] === todayKey) return { ...r, gaps: [], missing: 0, total: r.days.has(todayKey) ? r.total : r.total - 1 };
+  return r;
 };
 
 // ---------------------------------------------------------------- 💰 member totals
@@ -758,8 +764,8 @@ export function imageDays() {
  * while days are still being fetched. A picture whose numbers haven't changed
  * is sent again from Telegram (no screenshot). `refresh`: today is fetched again.
  */
-export async function agentDayImages(login, agent, day, renderImages, { refresh = false } = {}) {
-  const r = await collectDays(login, agent, monthDays(day.slice(0, 7)).filter((d) => d <= day), { refresh });
+export async function agentDayImages(login, agent, day, renderImages, { refresh = false, budget } = {}) {
+  const r = await collectDays(login, agent, monthDays(day.slice(0, 7)).filter((d) => d <= day), { refresh, budget });
   if (r.missing) {
     const why = r.error ? `\n⚠️ ${r.error.slice(0, 200)}` : '';
     return { text: `⏳ បានទាញ ${r.total - r.missing}/${r.total} ថ្ងៃ — ចុច «🔄 ទាញថ្មី» ដើម្បីបន្ត។${why}`, progress: { done: r.total - r.missing, total: r.total } };
@@ -833,17 +839,18 @@ async function workbookSig(parts) {
  * Builds (or re-sends) an agent's month Excel to chatId. With `groupId`, a copy
  * also goes to that group's ☁️ Google Drive if it has one on (a failure there is
  * reported in the text and as `cloudError`, never stops the Telegram file).
+ * `withToday`, `budget`: see collectMonth.
  */
-export async function sendAgentExcel(login, agent, month, chatId, api, InputFile, isPrivate = true, { groupId = 0 } = {}) {
+export async function sendAgentExcel(login, agent, month, chatId, api, InputFile, isPrivate = true, { groupId = 0, withToday = false, budget } = {}) {
   const back = { inline_keyboard: [[btn('🔄 ម្ដងទៀត', `XLM_${agent.id}_${month}`)], [btn('⬅️ ត្រឡប់ក្រោយ', `XLX_${agent.id}`)]] };
   const fileId = await templateFileId();
   if (!fileId) return { text: '⚠️ មិនទាន់មាន template ទេ។ Super admin ផ្ញើ template.xlsx ជាមួយ caption /settemplate ក្នុង chat ជាមួយ bot។', reply_markup: back };
-  const r = await collectMonth(login, agent, month);
+  const r = await collectMonth(login, agent, month, { withToday, budget });
   if (r.missing) {
     const why = r.error ? `\n⚠️ ${r.error.slice(0, 200)}` : '';
     return { text: `⏳ បានទាញ ${r.total - r.missing}/${r.total} ថ្ងៃ — ចុច «🔄 ម្ដងទៀត» ដើម្បីបន្ត។${why}`, reply_markup: back, progress: { done: r.total - r.missing, total: r.total } };
   }
-  const caption = `📊 ${agent.username} · ${monthLabel(month)}${r.total ? ` · ទិន្នន័យដល់ថ្ងៃ ${[...r.days.keys()].sort().at(-1).split('-').reverse().join('/')}` : ' · មិនទាន់មានថ្ងៃចប់'}`;
+  const caption = `📊 ${agent.username} · ${monthLabel(month)}${r.total ? ` · ទិន្នន័យដល់ថ្ងៃ ${[...r.days.keys()].sort().at(-1).split('-').reverse().join('/')}${r.days.has(dayKey(today())) ? ' (ថ្ងៃនេះ មិនទាន់ចប់)' : ''}` : ' · មិនទាន់មានថ្ងៃចប់'}`;
   // The same month with the same data (and template) as last time: Telegram
   // sends the file it already has, with no rebuild and no upload.
   const sentKey = `xlsx:${agent.id}:${month}`;
