@@ -1,10 +1,12 @@
-// 📊 / 🖼 One agent's month Excel or day images, sent to the admin's private
+// 📊 / 🖼 One agent's (or every agent's) month Excel or day images, sent to the admin's private
 // chat with the bot, or into the group (asked first) (one of its settings pages).
 
 import { useState } from 'react';
 import { call } from '../api.js';
 import { monthBounds, todayKey } from '../format.js';
 import { ask } from '../nav.js';
+
+const ALL = -1; // every agent, one after another
 
 export default function AgentFiles({ group, agents }) {
   const today = todayKey();
@@ -17,30 +19,42 @@ export default function AgentFiles({ group, agents }) {
   const [note, setNote] = useState(null);
   if (!agents.length) return <section className="card"><p className="muted small">មិនទាន់មានបញ្ជីភ្នាក់ងារ — ចុច «🔄 ពិនិត្យ» នៅ 🔑 Login។</p></section>;
 
+  // One agent's file; a month with many days to fetch comes in parts, asked again as long as days are added.
+  const sendOne = async (id, kind, show) => {
+    for (let done = -1; ;) {
+      const r = await call('agentSend', { groupId: group.tgId, agentId: id, kind, to, ...(kind === 'excel' ? { month } : { day }) });
+      if (!(r.progress && r.progress.done > done)) return r;
+      done = r.progress.done;
+      show(`⏳ កំពុងទាញទិន្នន័យ ${done}/${r.progress.total} ថ្ងៃ…`);
+    }
+  };
+
   const send = async (kind) => {
     setBusy(kind);
-    setNote('⏳ កំពុងរៀបចំ…');
-    try {
-      // A month with many days to fetch comes in parts: asked again as long as days are added.
-      for (let done = -1; ;) {
-        const r = await call('agentSend', { groupId: group.tgId, agentId, kind, to, ...(kind === 'excel' ? { month } : { day }) });
-        if (r.progress && r.progress.done > done) {
-          done = r.progress.done;
-          setNote(`⏳ កំពុងទាញទិន្នន័យ ${done}/${r.progress.total} ថ្ងៃ… សូមកុំបិទទំព័រនេះ`);
-          continue;
-        }
-        setNote([r.sent && (to === 'group' ? `✅ បានផ្ញើទៅក្រុម ${group.name}` : '✅ បានផ្ញើទៅ chat ផ្ទាល់របស់អ្នក'), ...r.problems].filter(Boolean).join('\n'));
-        break;
+    const where = to === 'group' ? `✅ បានផ្ញើទៅក្រុម ${group.name}` : '✅ បានផ្ញើទៅ chat ផ្ទាល់របស់អ្នក';
+    const picked = agentId === ALL ? agents : agents.filter((a) => a.id === agentId);
+    const many = picked.length > 1;
+    // One after another, so the lottery server isn't pressed; one failing doesn't stop the others.
+    const lines = [];
+    let sent = 0;
+    for (const [i, a] of picked.entries()) {
+      const show = (text) => setNote([...lines, `${many ? `${i + 1}/${picked.length} · ${a.username}: ` : ''}${text}`, 'សូមកុំបិទទំព័រនេះ'].join('\n'));
+      show('⏳ កំពុងរៀបចំ…');
+      try {
+        const r = await sendOne(a.id, kind, show);
+        if (r.sent) sent += 1;
+        lines.push(...[r.sent && (many ? `✅ ${a.username}` : where), ...r.problems].filter(Boolean));
+      } catch (e) {
+        lines.push(`⚠️ ${many ? `${a.username}: ` : ''}${e.message}`);
       }
-    } catch (e) {
-      setNote(`⚠️ ${e.message}`);
     }
+    setNote([...lines, many && `${sent === picked.length ? where : '⚠️ បានផ្ញើ'} · ${sent}/${picked.length}`].filter(Boolean).join('\n'));
     setBusy(null);
   };
 
   const start = (kind) => {
     if (to !== 'group') return send(kind);
-    const agent = agents.find((a) => a.id === agentId)?.username;
+    const agent = agentId === ALL ? `ភ្នាក់ងារទាំង ${agents.length}` : agents.find((a) => a.id === agentId)?.username;
     const what = kind === 'excel' ? `📊 Excel ${month.slice(5)}/${month.slice(0, 4)}` : `🖼 រូបភាព ${day.split('-').reverse().join('/')}`;
     return ask(`ផ្ញើ ${what} របស់ ${agent} ទៅក្រុម «${group.name}»? គ្រប់គ្នាក្នុងក្រុមនឹងឃើញ។`, () => send(kind));
   };
@@ -53,7 +67,8 @@ export default function AgentFiles({ group, agents }) {
         <button className={to === 'group' ? 'on' : ''} disabled={!!busy} onClick={() => { setTo('group'); setNote(null); }}>👥 ផ្ញើទៅក្រុម</button>
       </div>
       <p className="muted small">{to === 'group' ? '⚠️ គ្រប់គ្នាក្នុងក្រុមនេះនឹងឃើញឯកសារ។' : 'bot ផ្ញើឯកសារទៅ chat ផ្ទាល់របស់អ្នក។'}</p>
-      <select className="field" aria-label="ភ្នាក់ងារ" value={agentId} onChange={(e) => { setAgentId(Number(e.target.value)); setNote(null); }}>
+      <select className="field" aria-label="ភ្នាក់ងារ" value={agentId} disabled={!!busy} onChange={(e) => { setAgentId(Number(e.target.value)); setNote(null); }}>
+        {agents.length > 1 && <option value={ALL}>👥 ភ្នាក់ងារទាំងអស់ ({agents.length})</option>}
         {agents.map((a) => <option key={a.id} value={a.id}>🧑‍💼 {a.username}{a.nickname ? ` · ${a.nickname}` : ''}</option>)}
       </select>
       <div className="row">
