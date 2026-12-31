@@ -331,11 +331,20 @@ minute();
 for (let i = 0; i < 5 && !(await sentDay(g.id)); i++) { await tick(); minute(); }
 assert.deepEqual([await sentDay(g.id), albums().length], [TODAY, 2]);
 
-// A run cut off midway: not sent twice, but said.
-await db.update(schema.groupAutoSend).set({ sentDay: '', time: '00:01', agentIds: '[1]' }).where(eq(schema.groupAutoSend.groupId, g.id)).run();
-await db.delete(schema.settings).run();
-await db.insert(schema.settings).values({ key: `autosend:${g.id}`, value: JSON.stringify({ day: '2026-12-17', agents: { 1: { sent: [], tries: 0, at: 0, got: null, started: Math.floor(Date.now() / 1000), over: false, problems: [] } } }) }).run();
-sent.length = 0;
+// A run cut off before its file went out is tried again; one cut off while
+// posting isn't sent twice, but said.
+const cutOff = async (out) => {
+  await db.update(schema.groupAutoSend).set({ sentDay: '', time: '00:01', agentIds: '[1]' }).where(eq(schema.groupAutoSend.groupId, g.id)).run();
+  await db.delete(schema.settings).run();
+  await db.insert(schema.settings).values({ key: `autosend:${g.id}`, value: JSON.stringify({ day: '2026-12-17', agents: { 1: { sent: [], tries: 0, at: 0, got: null, started: Math.floor(Date.now() / 1000), out, over: false, problems: [] } } }) }).run();
+  sent.length = 0;
+};
+await cutOff(null);
+assert.equal(await tick(), 0); // may still be running
+minute(4);
+for (let i = 0; i < 25 && !((await sentDay(g.id)) === '2026-12-17'); i++) { await tick(); minute(); }
+assert.deepEqual([albums().length, sent.filter((b) => b.chat_id === 1).length], [1, 0]);
+await cutOff('image');
 assert.equal(await tick(), 0); // may still be running
 minute(4);
 await tick();

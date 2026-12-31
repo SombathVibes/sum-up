@@ -164,7 +164,11 @@ const NATIVE_INFLATE = hasStream(globalThis.DecompressionStream, 'deflate-raw');
 const NATIVE_DEFLATE = hasStream(globalThis.CompressionStream, 'deflate-raw');
 
 // ---------------------------------------------------------------- read
-/** A zip's files: [{ name, bytes }] in their original order. */
+/**
+ * A zip's files in their original order: [{ name, read() → its bytes, packed }].
+ * Nothing is unpacked until read; writeZip copies `packed` (the entry as it is
+ * in the zip) for those that didn't change.
+ */
 export async function readZip(zip) {
   const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
   let eocd = zip.length - 22;
@@ -177,6 +181,7 @@ export async function readZip(zip) {
   for (let i = 0; i < count; i++) {
     if (view.getUint32(p, true) !== 0x02014b50) throw new Error('zip: bad central directory');
     const method = view.getUint16(p + 10, true);
+    const crc = view.getUint32(p + 16, true);
     const compSize = view.getUint32(p + 20, true);
     const size = view.getUint32(p + 24, true);
     const nameLen = view.getUint16(p + 28, true);
@@ -187,30 +192,29 @@ export async function readZip(zip) {
     p += 46 + nameLen + extraLen + commentLen;
     const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
     const raw = zip.subarray(start, start + compSize);
-    let bytes;
-    if (method === 0) bytes = raw;
-    else if (method === 8) bytes = NATIVE_INFLATE ? await viaStream(DecompressionStream, 'deflate-raw', raw) : inflateRaw(raw, size);
-    else throw new Error(`zip: unsupported method ${method} for ${name}`);
-    files.push({ name, bytes });
+    if (method !== 0 && method !== 8) throw new Error(`zip: unsupported method ${method} for ${name}`);
+    const read = async () => {
+      if (method === 0) return raw;
+      return NATIVE_INFLATE ? viaStream(DecompressionStream, 'deflate-raw', raw) : inflateRaw(raw, size);
+    };
+    files.push({ name, read, packed: { method, crc, size, data: raw } });
   }
   return files;
 }
 
 // ---------------------------------------------------------------- write
-/** A new zip from [{ name, bytes }] (deflated when the runtime can, else stored). */
+/** A new zip from [{ name, bytes }] (deflated when the runtime can, else stored) or [{ name, packed }] (copied, see readZip). */
 export async function writeZip(files) {
   const enc = new TextEncoder();
   const chunks = [];
   const central = [];
   let offset = 0;
-  for (const { name, bytes } of files) {
+  for (const { name, bytes, packed } of files) {
     const nameBytes = enc.encode(name);
-    const crc = crc32(bytes);
-    let data = bytes;
-    let method = 0;
-    if (NATIVE_DEFLATE && bytes.length > 64) {
-      const packed = await viaStream(CompressionStream, 'deflate-raw', bytes);
-      if (packed.length < bytes.length) { data = packed; method = 8; }
+    let { method, crc, size, data } = packed ?? { method: 0, crc: crc32(bytes), size: bytes.length, data: bytes };
+    if (!packed && NATIVE_DEFLATE && size > 64) {
+      const smaller = await viaStream(CompressionStream, 'deflate-raw', bytes);
+      if (smaller.length < size) { data = smaller; method = 8; }
     }
     const head = new DataView(new ArrayBuffer(30));
     head.setUint32(0, 0x04034b50, true);
@@ -219,7 +223,7 @@ export async function writeZip(files) {
     head.setUint16(8, method, true);
     head.setUint32(14, crc, true);
     head.setUint32(18, data.length, true);
-    head.setUint32(22, bytes.length, true);
+    head.setUint32(22, size, true);
     head.setUint16(26, nameBytes.length, true);
     chunks.push(new Uint8Array(head.buffer), nameBytes, data);
 
@@ -231,7 +235,7 @@ export async function writeZip(files) {
     dir.setUint16(10, method, true);
     dir.setUint32(16, crc, true);
     dir.setUint32(20, data.length, true);
-    dir.setUint32(24, bytes.length, true);
+    dir.setUint32(24, size, true);
     dir.setUint16(28, nameBytes.length, true);
     dir.setUint32(42, offset, true);
     central.push(new Uint8Array(dir.buffer), nameBytes);

@@ -21,8 +21,16 @@ export default function AgentFiles({ group, agents }) {
 
   // One agent's file; a month with many days to fetch comes in parts, asked again as long as days are added.
   const sendOne = async (id, kind, show) => {
-    for (let done = -1; ;) {
-      const r = await call('agentSend', { groupId: group.tgId, agentId: id, kind, to, ...(kind === 'excel' ? { month } : { day }) });
+    for (let done = -1, cut = 0; ;) {
+      let r;
+      try {
+        r = await call('agentSend', { groupId: group.tgId, agentId: id, kind, to, ...(kind === 'excel' ? { month } : { day }) });
+      } catch (e) {
+        // The server cut the run off (HTTP 5xx, no answer of ours): asked again, but never twice into the group.
+        if (to !== 'me' || !/^HTTP 5/.test(e.message) || ++cut > 2) throw e;
+        await new Promise((next) => setTimeout(next, 3000));
+        continue;
+      }
       if (!(r.progress && r.progress.done > done)) return r;
       done = r.progress.done;
       show(`⏳ កំពុងទាញទិន្នន័យ ${done}/${r.progress.total} ថ្ងៃ…`);

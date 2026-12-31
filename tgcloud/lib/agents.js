@@ -633,25 +633,29 @@ function selectValue(username, options) {
   return hit.length === 1 ? hit[0] : null;
 }
 
-function appendRows(s, spec, day, members) {
-  const cols = Object.keys(spec.cols);
-  const dateCol = cols[0];
+/** A Member table's rows: which are taken, and by which date (row → its day number, or null when it isn't one). */
+function tableRows(s, spec) {
+  const dateCol = Object.keys(spec.cols)[0];
+  const taken = new Map();
+  for (let r = spec.first; r <= spec.last; r++) if (hasValue(s, `${dateCol}${r}`)) taken.set(r, getNum(s, `${dateCol}${r}`));
+  return { spec, dateCol, taken };
+}
+
+/** Adds a day's members to a Member table (`table`: tableRows), from its first free row; not twice. */
+function appendRows(s, { spec, dateCol, taken }, day, members) {
   const ds = serial(day);
-  let next = null;
-  for (let r = spec.first; r <= spec.last; r++) {
-    if (hasValue(s, `${dateCol}${r}`)) {
-      if (getNum(s, `${dateCol}${r}`) === ds) return s; // already has this date
-    } else if (next === null) next = r;
-  }
-  if (next === null || next + members.length - 1 > spec.last) throw new Error(`Member table full (rows ${spec.first}-${spec.last})`);
+  if ([...taken.values()].includes(ds)) return; // already has this date
+  let next = spec.first;
+  while (taken.has(next)) next++;
+  if (next > spec.last || next + members.length - 1 > spec.last) throw new Error(`Member table full (rows ${spec.first}-${spec.last})`);
   for (const m of members) {
     for (const [col, field] of Object.entries(spec.cols)) {
-      if (field === null) s = put(s, `${col}${next}`, col === dateCol ? ds : m.username);
-      else if (m[field]) s = put(s, `${col}${next}`, m[field]);
+      if (field === null) put(s, `${col}${next}`, col === dateCol ? ds : m.username);
+      else if (m[field]) put(s, `${col}${next}`, m[field]);
     }
+    taken.set(next, ds);
     next++;
   }
-  return s;
 }
 
 const NEEDED_SHEETS = ['MainPage', 'Member', 'M_report', ...Array.from({ length: 31 }, (_, i) => String(i + 1))];
@@ -674,36 +678,33 @@ export async function buildWorkbook(templateBytes, agent, month, days, members) 
   for (const name of ['MainPage', 'Member', 'M_report', '1']) {
     if (!bk.has(name)) throw new Error(`The template has no "${name}" sheet: send the lottery report template.xlsx with /settemplate.`);
   }
-  let mp = bk.sheet('MainPage');
-  mp = put(mp, 'B1', serial(`${month}-01`));
-  mp = put(mp, 'D15', agent.username);
-  mp = put(mp, 'E15', agent.nickname || null);
-  for (let r = 4; r <= 34; r++) [mp] = putFormulaIfEmpty(mp, `BJ${r}`, `-BI${r}`);
-  bk.setSheet('MainPage', mp);
+  const mp = await bk.sheet('MainPage');
+  put(mp, 'B1', serial(`${month}-01`));
+  put(mp, 'D15', agent.username);
+  put(mp, 'E15', agent.nickname || null);
+  for (let r = 4; r <= 34; r++) putFormulaIfEmpty(mp, `BJ${r}`, `-BI${r}`);
 
   // M_report staff list (the Member tables' dropdown): the agent's members, up to 16.
-  let mr = bk.sheet('M_report');
+  const mr = await bk.sheet('M_report');
   const roster = [...members].sort((a, b) => a.username.localeCompare(b.username)).slice(0, 16);
   for (let i = 0; i < 16; i++) {
-    mr = put(mr, `E${3 + i}`, roster[i]?.username ?? null);
-    mr = put(mr, `C${3 + i}`, roster[i]?.nickname || null);
+    put(mr, `E${3 + i}`, roster[i]?.username ?? null);
+    put(mr, `C${3 + i}`, roster[i]?.nickname || null);
   }
-  bk.setSheet('M_report', mr);
   const options = roster.map((m) => m.username);
   const listed = (rows) => rows.map((r) => ({ ...r, username: selectValue(r.username, options) ?? r.username }));
 
-  let mem = bk.sheet('Member');
+  const mem = await bk.sheet('Member');
+  const [t1, t2, t3] = [T1, T2, T3].map((spec) => tableRows(mem, spec));
   for (const day of [...days.keys()].sort()) {
     const { daily, m1, m3, p } = days.get(day);
     const tab = String(Number(day.slice(8)));
-    let s = bk.sheet(tab);
-    for (const [ref, v] of Object.entries(daily)) s = put(s, ref, v);
-    bk.setSheet(tab, s);
-    mem = appendRows(mem, T1, day, listed(m1));
-    mem = appendRows(mem, T3, day, listed(m3));
-    mem = appendRows(mem, T2, day, listed((p ?? []).filter(counted)));
+    const s = await bk.sheet(tab);
+    for (const [ref, v] of Object.entries(daily)) put(s, ref, v);
+    appendRows(mem, t1, day, listed(m1));
+    appendRows(mem, t3, day, listed(m3));
+    appendRows(mem, t2, day, listed((p ?? []).filter(counted)));
   }
-  bk.setSheet('Member', mem);
   return bk.save();
 }
 
@@ -840,9 +841,9 @@ async function workbookSig(parts) {
  * Builds (or re-sends) an agent's month Excel to chatId. With `groupId`, a copy
  * also goes to that group's ☁️ Google Drive if it has one on (a failure there is
  * reported in the text and as `cloudError`, never stops the Telegram file).
- * `withToday`, `budget`: see collectMonth.
+ * `withToday`, `budget`: see collectMonth. `onSend`: called just before the file goes out.
  */
-export async function sendAgentExcel(login, agent, month, chatId, api, InputFile, isPrivate = true, { groupId = 0, withToday = false, budget } = {}) {
+export async function sendAgentExcel(login, agent, month, chatId, api, InputFile, isPrivate = true, { groupId = 0, withToday = false, budget, onSend } = {}) {
   const back = { inline_keyboard: [[btn('🔄 ម្ដងទៀត', `XLM_${agent.id}_${month}`)], [btn('⬅️ ត្រឡប់ក្រោយ', `XLX_${agent.id}`)]] };
   const fileId = await templateFileId();
   if (!fileId) return { text: '⚠️ មិនទាន់មាន template ទេ។ Super admin ផ្ញើ template.xlsx ជាមួយ caption /settemplate ក្នុង chat ជាមួយ bot។', reply_markup: back };
@@ -876,6 +877,7 @@ export async function sendAgentExcel(login, agent, month, chatId, api, InputFile
   };
   if (sent?.sig === sig) {
     try {
+      await onSend?.();
       await api.sendDocument({ chat_id: chatId, document: sent.fileId, caption });
       return await done(() => api.getFileContent(sent.fileId));
     } catch (e) {
@@ -884,6 +886,7 @@ export async function sendAgentExcel(login, agent, month, chatId, api, InputFile
     }
   }
   const bytes = await buildWorkbook(await templateBytes(api, fileId), agent, month, r.days, r.members);
+  await onSend?.();
   const message = await api.sendDocument({
     chat_id: chatId,
     document: new InputFile(bytes, name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),

@@ -69,8 +69,8 @@ async function tell(userId, text) {
   await api.sendMessage({ chat_id: userId, text: text.slice(0, 4000) }).catch((e) => console.error('auto-send notice', userId, e?.message ?? e));
 }
 
-/** One agent's `day` into a chat: the 🖼 album and/or its month's 📊 Excel. Returns problems ([] when all went); onProgress({ done, total }): days still to fetch first; withToday: the Excel takes today so far too; strict: rather a problem than an older copy of today; budget: callBudget. */
-export async function sendAgent(login, agent, chatId, day, { sendImage, sendExcel, groupId, withToday, strict, budget, onProgress }) {
+/** One agent's `day` into a chat: the 🖼 album and/or its month's 📊 Excel. Returns problems ([] when all went); onProgress({ done, total }): days still to fetch first; withToday: the Excel takes today so far too; strict: rather a problem than an older copy of today; budget: callBudget; onSend(kind) / onSent(kind): just before and after 'image' / 'excel' goes out. */
+export async function sendAgent(login, agent, chatId, day, { sendImage, sendExcel, groupId, withToday, strict, budget, onProgress, onSend, onSent }) {
   const problems = [];
   if (sendImage) {
     try {
@@ -80,7 +80,9 @@ export async function sendAgent(login, agent, chatId, day, { sendImage, sendExce
       else {
         const media = img.images.map((im, i) => ({ type: 'photo', media: im.fileId ?? `attach://p${i}`, ...(i === 0 ? { caption: img.caption } : {}) }));
         const files = Object.fromEntries(img.images.map((im, i) => [`p${i}`, im.fileId ? undefined : new InputFile(im.bytes, `${agent.username}-${day}-${i + 1}.png`, { type: 'image/png' })]));
+        await onSend?.('image');
         const sent = await api.sendMediaGroup({ chat_id: chatId, media, ...files });
+        await onSent?.('image');
         await Promise.all(sent.map((m, i) => !img.images[i].fileId && m.photo && img.images[i].remember(m.photo.at(-1).file_id))).catch((e) => console.error('remember images', e?.message ?? e)); // they're out all the same
       }
     } catch (e) {
@@ -89,7 +91,8 @@ export async function sendAgent(login, agent, chatId, day, { sendImage, sendExce
   }
   if (sendExcel) {
     try {
-      const screen = await sendAgentExcel(login, agent, day.slice(0, 7), chatId, api, InputFile, true, { groupId, withToday, budget });
+      const screen = await sendAgentExcel(login, agent, day.slice(0, 7), chatId, api, InputFile, true, { groupId, withToday, budget, onSend: () => onSend?.('excel') });
+      if (screen.text.startsWith('✅')) await onSent?.('excel');
       if (screen.progress) onProgress?.(screen.progress);
       if (!screen.text.startsWith('✅')) problems.push(`📊 ${agent.username}: ${screen.text}`);
       else if (screen.cloudError) problems.push(`☁️ ${agent.username}: ${screen.cloudError}`);
@@ -105,7 +108,8 @@ const stateKey = (groupId) => `autosend:${groupId}`;
 /**
  * Where a group's auto-send for `day` stands: { day, agents: { [agent id]:
  * { sent: ['image' | 'excel'], tries, at (not before, unix s), got (days fetched
- * so far), started (unix s, while it runs), over, problems } } }.
+ * so far), started (unix s, while it runs), out (the kind being posted), over,
+ * problems } } }.
  */
 async function loadState(groupId, day) {
   let state = null;
@@ -141,14 +145,20 @@ async function sendNext(row, day) {
   const state = await loadState(group.id, day);
   const save = () => setSetting(stateKey(group.id), JSON.stringify(state));
   const ids = parseIds(row.agentIds);
-  const list = ids.map((id) => (state.agents[id] ??= { sent: [], tries: 0, at: 0, got: null, started: 0, over: false, problems: [] }));
+  const list = ids.map((id) => (state.agents[id] ??= { sent: [], tries: 0, at: 0, got: null, started: 0, out: null, over: false, problems: [] }));
   const wrapUp = () => stop(list.flatMap((a) => a.problems).map((p) => `🏪 ${name} · ${p}`));
   for (const [i, a] of list.entries()) {
     if (!a.started) continue;
     if (now() - a.started < STUCK_S) return 'idle'; // the last minute's run is still at it
-    // Cut off, perhaps after its file went out: not sent again, but said.
+    // The run was cut off (Cloudflare's limits). Before its file went out: tried
+    // again. While it was going out: perhaps it's there, so not sent again, but said.
+    if (!a.out && a.tries < RETRY_MIN.length) {
+      Object.assign(a, { started: 0, tries: a.tries + 1 });
+      console.warn(`auto-send ${group.id} agent #${ids[i]}: cut off, trying again`);
+      continue;
+    }
     const agent = await getAgent(ids[i]);
-    Object.assign(a, { started: 0, over: true, problems: [`${agent?.username ?? `#${ids[i]}`}: ការផ្ញើត្រូវបានកាត់ផ្ដាច់ — សូមពិនិត្យមើលក្នុងក្រុម។`] });
+    Object.assign(a, { out: null, started: 0, over: true, problems: [`${agent?.username ?? `#${ids[i]}`}: ការផ្ញើត្រូវបានកាត់ផ្ដាច់ — សូមពិនិត្យមើលក្នុងក្រុម។`] });
   }
 
   const next = list.findIndex((a) => !a.over && a.at <= now());
@@ -176,10 +186,12 @@ async function sendNext(row, day) {
       strict: !last,
       budget: callBudget(8), // the rest of the run's requests sign in and send the files
       onProgress: (p) => { got = Math.max(got ?? 0, p.done); },
+      onSend: (kind) => { a.out = kind; return save(); },
+      onSent: (kind) => { a.out = null; a.sent.push(kind); return save(); },
     });
     a.started = 0;
+    a.out = null;
     const failed = { image: problems.some((p) => p.startsWith('🖼')), excel: problems.some((p) => p.startsWith('📊')) };
-    for (const kind of ['image', 'excel']) if (want[kind] && !failed[kind]) a.sent.push(kind);
     // ☁️: the file came, only its Google Drive copy failed.
     const cloud = [...a.problems, ...problems].filter((p) => p.startsWith('☁️'));
     a.problems = [...new Set([...cloud, ...problems])];
