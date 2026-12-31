@@ -12,7 +12,7 @@ import { db } from 'sdk';
 import { and, eq, gte, lt, lte, or } from 'sdk/db';
 import { agents, drawReports, groupLotterySettings } from '../schema.js';
 import { addDays, dayKey, formatTime, now, pad2, parseDayKey, today } from './dates.js';
-import { getLogin, loginUser, openSession, REPORT_PATH, replyReason } from './logins.js';
+import { getLogin, loginUser, openSession, requestGate, REPORT_PATH, replyReason } from './logins.js';
 import { col, Doc, time } from './rich.js';
 
 const OFFSET = 7 * 3600; // Phnom Penh, UTC+7
@@ -422,11 +422,12 @@ async function groupReport(day, who, { refresh = false } = {}) {
   if (need.length) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+    const gate = requestGate(); // the logins together, as they're often on one server
     try {
       await Promise.all(loginIdsOf(need).map(async (id) => {
         const login = await getLogin(id, { secret: true });
         if (!login) return; // its people count as failed
-        const request = openSession(login, controller.signal);
+        const request = openSession(login, controller.signal, gate);
         for (const level of ['member', 'agent']) {
           const list = need.filter((p) => p.loginId === id && p.kind === level).map((p) => ({ userCode: p.code, username: p.name }));
           if (list.length) await fetchLevelReports(login, day, level, async () => list, { request });

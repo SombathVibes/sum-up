@@ -200,14 +200,49 @@ async function signIn(login, signal) {
   throw new Error(`Login OK but no token found. Reply fields: ${keys(data).slice(0, 15).join(', ') || '—'}`);
 }
 
+const RETRY_MS = [1000, 3000]; // waits before asking a busy server (5xx / 429) again
+const MAX_RETRIES = 6; // per session, as a Worker run has few requests
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Goes easy on the lottery server: gate(fn) runs at most `atOnce` at a time,
+ * their starts at least `gapMs` apart; the others wait their turn. Shared by
+ * the sessions of one job only (a Worker can't wait on another request's work).
+ */
+export function requestGate({ atOnce = 2, gapMs = 150 } = {}) {
+  const queue = [];
+  let active = 0;
+  let nextAt = 0;
+  const next = () => {
+    if (active >= atOnce || !queue.length) return;
+    active += 1;
+    queue.shift()();
+  };
+  return async (fn) => {
+    await new Promise((r) => { queue.push(r); next(); });
+    try {
+      const wait = nextAt - Date.now();
+      nextAt = Math.max(nextAt, Date.now()) + gapMs;
+      if (wait > 0) await sleep(wait);
+      return await fn();
+    } finally {
+      active -= 1;
+      next();
+    }
+  };
+}
+
 /**
  * GET requests for a login (`secret`: from getLogin(id, { secret: true })):
  * extra headers and the saved token, logging in when there is none or it has
  * expired, and once more when a call with the saved token answers 401. Calls
- * may run in parallel; they share one login. Returns request(url) → Response,
- * with request.token() → the current token (logging in if needed).
+ * may be made in parallel: they share one login and go through `gate`. A busy
+ * server (5xx / 429) is asked again after a pause, which holds the call's place
+ * in the gate, so the others slow down too. Returns request(url) → Response,
+ * with request.token() → the current token (logging in if needed) and
+ * request.retries → how many calls were repeated for a busy server.
  */
-export function openSession(login, signal) {
+export function openSession(login, signal, gate = requestGate()) {
   let token = login.token && !tokenExpired(login.token) ? login.token : null;
   let pending = null;
   const fresh = () => (pending ??= (async () => {
@@ -215,7 +250,7 @@ export function openSession(login, signal) {
     login.token = token; // other sessions opened later on this login reuse it
     await db.update(lotteryLogins).set({ token }).where(eq(lotteryLogins.id, login.id)).run();
   })().finally(() => { pending = null; }));
-  const request = async (url) => {
+  const once = async (url) => {
     if (!token) await fresh();
     const used = token;
     const call = () => fetch(url, {
@@ -229,6 +264,20 @@ export function openSession(login, signal) {
     }
     return res;
   };
+  const request = (url) => gate(async () => {
+    for (let attempt = 0; ; attempt++) {
+      signal?.throwIfAborted();
+      const res = await once(url);
+      const busy = res.status >= 500 || res.status === 429;
+      if (!busy || attempt >= RETRY_MS.length || request.retries >= MAX_RETRIES) return res;
+      request.retries += 1;
+      await res.body?.cancel();
+      // As long as the server asks for, within reason.
+      const asked = Number(res.headers.get('Retry-After')) * 1000 || 0;
+      await sleep(Math.max(RETRY_MS[attempt], Math.min(asked, 5000)));
+    }
+  });
+  request.retries = 0;
   request.token = async () => {
     if (!token) await fresh();
     return token;

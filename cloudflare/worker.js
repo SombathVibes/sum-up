@@ -169,7 +169,7 @@ export default {
       }
     };
     // A run has 50 requests on the free plan, so what takes many goes one a
-    // minute: one login, else one group's auto-send, else yesterday's days.
+    // minute: one login, else one agent of a group's auto-send, else yesterday's days.
     ctx.waitUntil((async () => {
       const ran = (await job('lottery runs', () => runDue({ limit: 1 }))) ?? [];
       for (const { login, reports, totalsError } of ran) {

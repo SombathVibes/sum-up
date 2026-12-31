@@ -22,7 +22,7 @@ import { and, asc, eq, gte, lt, lte } from 'sdk/db';
 import { agentDailyTotals, agents } from '../schema.js';
 import { addDays, dayKey, now, parseDayKey, startOf, today } from './dates.js';
 import { groupsOfLogin } from './daily.js';
-import { getLogin, listLogins, loginUser, openSession } from './logins.js';
+import { getLogin, listLogins, loginUser, openSession, requestGate } from './logins.js';
 import { copyExcelForGroup } from './gdrive.js';
 import { getSetting, setSetting } from './store.js';
 import { counted, memberHtml, memberValues, sheetHtml, sheetValues } from './sheetimage.js';
@@ -42,7 +42,6 @@ const MEMBER_FIELDS = [...new Set([...Object.values(T1.cols), ...Object.values(T
 const KEEP_MONTHS = 3;
 const TODAY_FRESH_S = 300; // today's saved row is reused this long
 const FINAL_AFTER_S = 3600; // a day fetched this long after it ended is final
-const RETRY_MS = [600, 1800]; // waits before retrying a 5xx / 429
 const TEMPLATE_KEY = 'agent_template'; // the template's Telegram file_id
 const TEMPLATE_NAME_KEY = 'agent_template_name';
 
@@ -53,22 +52,19 @@ const num = (v) => Number(v) || 0;
 const totalBet = (r) => [1, 2, 3, 4, 5].reduce((n, d) => n + num(r[`betAmount${d}DKhr`]) + num(r[`betAmount${d}DUsd`]), 0);
 
 
-/** A signed-in JSON getter for a login (getLogin with secret). */
-function sessionFor(login) {
+/** A signed-in JSON getter for a login (getLogin with secret); `gate`: shared with other logins' (requestGate). */
+function sessionFor(login, gate) {
   if (!login?.baseUrl) throw new Error('No lottery login for this.');
   const base = login.baseUrl;
-  const request = openSession(login);
+  const request = openSession(login, undefined, gate);
   const json = async (path, params) => {
     const url = `${base}/${path}?${new URLSearchParams(params)}`;
-    for (let attempt = 0; ; attempt++) {
-      const res = await request(url);
-      const body = await res.json().catch(() => null);
-      if (res.ok && body) return body;
-      const busy = res.status >= 500 || res.status === 429;
-      if (!busy || attempt >= RETRY_MS.length) throw new Error(`${path}: HTTP ${res.status}${body?.message ? ` — ${body.message}` : ''}`);
-      await new Promise((r) => setTimeout(r, RETRY_MS[attempt]));
-    }
+    const res = await request(url);
+    const body = await res.json().catch(() => null);
+    if (res.ok && body) return body;
+    throw new Error(`${path}: HTTP ${res.status}${body?.message ? ` — ${body.message}` : ''}`);
   };
+  json.retries = () => request.retries;
   return { json, token: request.token };
 }
 
@@ -208,19 +204,21 @@ const PROTEST_RETRY_S = 6 * 3600;
  * DAY_CALLS (its three reports, and ticket-report once per lottery). So a run
  * shares one budget of RUN_CALLS, the rest being left for signing in and
  * Telegram; days that don't fit count as missing and wait for the next run.
+ * Its `gate` paces them all, whichever login they're for.
  */
 const RUN_CALLS = 38;
 const DAY_CALLS = 11;
-export const callBudget = (reserve = 0) => ({ left: RUN_CALLS - reserve });
+export const callBudget = (reserve = 0) => ({ left: RUN_CALLS - reserve, gate: requestGate() });
 
-/** Runs `fn(json)` with `calls` set aside from the budget; those it didn't use go back. */
+/** Runs `fn(json)` with `calls` set aside from the budget; those it didn't use go back (a call repeated for a busy server counts again). */
 async function spend(budget, calls, json, fn) {
   let used = 0;
+  const before = json.retries();
   budget.left -= calls;
   try {
     return await fn((path, params) => { used++; return json(path, params); });
   } finally {
-    budget.left += calls - used;
+    budget.left += calls - used - (json.retries() - before);
   }
 }
 /** Does a saved day still need its protests (saved before them, or their fetch failed)? */
@@ -392,7 +390,7 @@ export async function collectDays(login, agent, wanted, { budget = callBudget(),
     // them current (the lottery schedule, and yesterday until it's final).
     if ((savedFirst || isCurrent(r, r.day, todayKey)) && !(refresh && r.day === todayKey)) stale.delete(r.day);
   }
-  const { json } = sessionFor(login);
+  const { json } = sessionFor(login, budget.gate);
   let error = null;
   for (const day of [...stale]) {
     if (Date.now() - started > budgetMs || budget.left < DAY_CALLS) break;
@@ -433,11 +431,13 @@ export async function collectDays(login, agent, wanted, { budget = callBudget(),
 /**
  * collectDays for a month ('YYYY-MM') up to yesterday: the Excel (a day goes in
  * once it's over). `withToday`: today so far as well (📤 auto-send); when it
- * can't be fetched, the month still goes without it.
+ * can't be fetched, the month still goes without it — unless it is 'must': then
+ * today counts as missing (to be asked again later), even if an older copy is saved.
  */
 export const collectMonth = async (login, agent, month, { withToday = false, budget } = {}) => {
   const todayKey = dayKey(today());
   const r = await collectDays(login, agent, monthDays(month).filter((d) => (withToday ? d <= todayKey : d < todayKey)), { budget });
+  if (withToday === 'must') return r.error && !r.missing ? { ...r, gaps: [todayKey], missing: 1 } : r;
   if (r.gaps.length === 1 && r.gaps[0] === todayKey) return { ...r, gaps: [], missing: 0, total: r.days.has(todayKey) ? r.total : r.total - 1 };
   return r;
 };
@@ -764,9 +764,10 @@ export function imageDays() {
  * while days are still being fetched. A picture whose numbers haven't changed
  * is sent again from Telegram (no screenshot). `refresh`: today is fetched again.
  */
-export async function agentDayImages(login, agent, day, renderImages, { refresh = false, budget } = {}) {
+export async function agentDayImages(login, agent, day, renderImages, { refresh = false, strict = false, budget } = {}) {
   const r = await collectDays(login, agent, monthDays(day.slice(0, 7)).filter((d) => d <= day), { refresh, budget });
-  if (r.missing) {
+  // strict: not with an older copy of a day that couldn't be fetched now.
+  if (r.missing || (strict && r.error)) {
     const why = r.error ? `\n⚠️ ${r.error.slice(0, 200)}` : '';
     return { text: `⏳ បានទាញ ${r.total - r.missing}/${r.total} ថ្ងៃ — ចុច «🔄 ទាញថ្មី» ដើម្បីបន្ត។${why}`, progress: { done: r.total - r.missing, total: r.total } };
   }
@@ -888,6 +889,7 @@ export async function sendAgentExcel(login, agent, month, chatId, api, InputFile
     document: new InputFile(bytes, name, { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
     caption,
   });
-  if (message?.document?.file_id) await setSetting(sentKey, JSON.stringify({ sig, fileId: message.document.file_id }));
+  // The file is out: failing to remember it mustn't look like failing to send it.
+  if (message?.document?.file_id) await setSetting(sentKey, JSON.stringify({ sig, fileId: message.document.file_id })).catch((e) => console.error('remember file', e?.message ?? e));
   return done(() => bytes);
 }

@@ -2,21 +2,26 @@
 // for the agents picked for it — the 🖼 album (day sheet + member report) and/or
 // the month's 📊 Excel (today so far included) — into the group (the cron, every minute: runAutoSends).
 // Set in the Mini App (the group's ⚙️ settings) by a super admin or a manager
-// of the group with their own login. Each group, and each agent in it, is
-// sent on its own: one failing doesn't stop the others, and what failed goes
-// to whoever set it up, privately.
+// of the group with their own login. Each agent is sent on its own, one a
+// minute, so many agents don't press the lottery server at once; one that fails
+// (a busy server, 503) is tried again a few minutes later, and only what still
+// fails in the end goes to whoever set it up, privately.
 
 import { api, db, InputFile, renderImages } from 'sdk';
 import { and, eq, lte, ne } from 'sdk/db';
 import { groupAutoSend } from '../schema.js';
 import { agentDayImages, callBudget, getAgent, sendAgentExcel } from './agents.js';
 import { dailyConfig } from './daily.js';
-import { dayKey, today } from './dates.js';
+import { addDays, dayKey, now, parseDayKey, today } from './dates.js';
 import { getLogin, nowHHMM } from './logins.js';
-import { getGroupById, hasActiveSubscription } from './store.js';
+import { getGroupById, getSetting, hasActiveSubscription, setSetting } from './store.js';
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const MAX_AGENTS = 10;
+const RETRY_MIN = [2, 5, 10, 20]; // minutes before trying an agent again, after each failure
+const STUCK_S = 180; // a send that didn't report back by then was cut off
+// Failures that trying again won't fix (a wrong password must not be repeated).
+const FINAL = /forbidden|chat not found|bot was |template|Login failed: HTTP 4(?!29)|No lottery login/i;
 export const AUTO_DEFAULTS = { enabled: false, time: '21:00', agentIds: [], sendImage: true, sendExcel: false, alertAmount: 0, setBy: 0 };
 
 const parseIds = (text) => {
@@ -64,19 +69,19 @@ async function tell(userId, text) {
   await api.sendMessage({ chat_id: userId, text: text.slice(0, 4000) }).catch((e) => console.error('auto-send notice', userId, e?.message ?? e));
 }
 
-/** One agent's `day` into a chat: the 🖼 album and/or its month's 📊 Excel. Returns problems ([] when all went); onProgress({ done, total }): days still to fetch first; withToday: the Excel takes today so far too; budget: callBudget, shared by several agents. */
-export async function sendAgent(login, agent, chatId, day, { sendImage, sendExcel, groupId, withToday, budget, onProgress }) {
+/** One agent's `day` into a chat: the 🖼 album and/or its month's 📊 Excel. Returns problems ([] when all went); onProgress({ done, total }): days still to fetch first; withToday: the Excel takes today so far too; strict: rather a problem than an older copy of today; budget: callBudget. */
+export async function sendAgent(login, agent, chatId, day, { sendImage, sendExcel, groupId, withToday, strict, budget, onProgress }) {
   const problems = [];
   if (sendImage) {
     try {
-      const img = await agentDayImages(login, agent, day, renderImages, { refresh: true, budget });
+      const img = await agentDayImages(login, agent, day, renderImages, { refresh: true, strict, budget });
       if (img.progress) onProgress?.(img.progress);
       if (img.text) problems.push(`🖼 ${agent.username}: ${img.text}`);
       else {
         const media = img.images.map((im, i) => ({ type: 'photo', media: im.fileId ?? `attach://p${i}`, ...(i === 0 ? { caption: img.caption } : {}) }));
         const files = Object.fromEntries(img.images.map((im, i) => [`p${i}`, im.fileId ? undefined : new InputFile(im.bytes, `${agent.username}-${day}-${i + 1}.png`, { type: 'image/png' })]));
         const sent = await api.sendMediaGroup({ chat_id: chatId, media, ...files });
-        await Promise.all(sent.map((m, i) => !img.images[i].fileId && m.photo && img.images[i].remember(m.photo.at(-1).file_id)));
+        await Promise.all(sent.map((m, i) => !img.images[i].fileId && m.photo && img.images[i].remember(m.photo.at(-1).file_id))).catch((e) => console.error('remember images', e?.message ?? e)); // they're out all the same
       }
     } catch (e) {
       problems.push(`🖼 ${agent.username}: ${String(e.message ?? e).slice(0, 200)}`);
@@ -95,51 +100,133 @@ export async function sendAgent(login, agent, chatId, day, { sendImage, sendExce
   return problems;
 }
 
-/** One group's auto-send for `day`. Returns problems. */
-async function sendGroup(row, day) {
-  const group = await getGroupById(row.groupId);
-  if (!group || group.status !== 'active') return [];
-  const name = group.name ?? String(group.tgId);
-  if (!(await hasActiveSubscription(group))) return [`🏪 ${name}: ការជាវផុតកំណត់ — មិនបានផ្ញើ។`];
-  const cfg = await dailyConfig(group.id);
-  if (!cfg.loginId) return [`🏪 ${name}: មិនមាន Login ឆ្នោត — មិនបានផ្ញើ។`];
-  const problems = [];
-  const ids = parseIds(row.agentIds);
-  const budget = callBudget(2 * ids.length); // the rest of the run's requests send the files
-  for (const id of ids) {
-    const agent = await getAgent(id);
-    const login = cfg.loginIds.includes(agent?.loginId) ? await getLogin(agent.loginId, { secret: true }) : null;
-    if (!login) {
-      problems.push(`🏪 ${name}: ភ្នាក់ងារ #${id} មិននៅក្រោម Login របស់ក្រុមនេះទៀតទេ។`);
-      continue;
-    }
-    problems.push(...(await sendAgent(login, agent, group.tgId, day, { ...row, withToday: true, budget })));
+const stateKey = (groupId) => `autosend:${groupId}`;
+
+/**
+ * Where a group's auto-send for `day` stands: { day, agents: { [agent id]:
+ * { sent: ['image' | 'excel'], tries, at (not before, unix s), got (days fetched
+ * so far), started (unix s, while it runs), over, problems } } }.
+ */
+async function loadState(groupId, day) {
+  let state = null;
+  try {
+    state = JSON.parse((await getSetting(stateKey(groupId))) ?? 'null');
+  } catch {
+    // broken: start over
   }
-  return problems.map((p) => (p.startsWith('🏪') ? p : `🏪 ${name} · ${p}`));
+  return state?.day === day ? state : { day, agents: {} };
+}
+
+/** All done for the day: marked first, then the problems told, so they're told once. */
+async function finish(row, day, problems) {
+  await db.update(groupAutoSend).set({ sentDay: day }).where(eq(groupAutoSend.groupId, row.groupId)).run();
+  if (problems.length) await tell(row.setBy, `⚠️ 📤 ផ្ញើស្វ័យប្រវត្តិ (${day}):\n${problems.join('\n')}`);
 }
 
 /**
- * The cron: every group whose time has come today and hasn't been sent yet
- * (a missed minute catches up later the same day). Each is marked sent first,
- * so a slow run never sends twice. `limit`: at most so many groups this time
- * (the others on the next minutes), as a Worker run has few requests.
+ * The next agent of one group's auto-send for `day`: what of its 🖼 / 📊 hasn't
+ * gone yet. What failed is due again after RETRY_MIN; days still to fetch, on
+ * the next minute. Returns 'idle' (nothing due now), 'sent' (one agent tried)
+ * or 'finished'.
+ */
+async function sendNext(row, day) {
+  const group = await getGroupById(row.groupId);
+  const name = group?.name ?? String(group?.tgId);
+  const stop = async (problems) => { await finish(row, day, problems); return 'finished'; };
+  if (!group || group.status !== 'active') return stop([]);
+  if (!(await hasActiveSubscription(group))) return stop([`🏪 ${name}: ការជាវផុតកំណត់ — មិនបានផ្ញើ។`]);
+  const cfg = await dailyConfig(group.id);
+  if (!cfg.loginId) return stop([`🏪 ${name}: មិនមាន Login ឆ្នោត — មិនបានផ្ញើ។`]);
+
+  const state = await loadState(group.id, day);
+  const save = () => setSetting(stateKey(group.id), JSON.stringify(state));
+  const ids = parseIds(row.agentIds);
+  const list = ids.map((id) => (state.agents[id] ??= { sent: [], tries: 0, at: 0, got: null, started: 0, over: false, problems: [] }));
+  const wrapUp = () => stop(list.flatMap((a) => a.problems).map((p) => `🏪 ${name} · ${p}`));
+  for (const [i, a] of list.entries()) {
+    if (!a.started) continue;
+    if (now() - a.started < STUCK_S) return 'idle'; // the last minute's run is still at it
+    // Cut off, perhaps after its file went out: not sent again, but said.
+    const agent = await getAgent(ids[i]);
+    Object.assign(a, { started: 0, over: true, problems: [`${agent?.username ?? `#${ids[i]}`}: ការផ្ញើត្រូវបានកាត់ផ្ដាច់ — សូមពិនិត្យមើលក្នុងក្រុម។`] });
+  }
+
+  const next = list.findIndex((a) => !a.over && a.at <= now());
+  if (next < 0) {
+    if (list.every((a) => a.over)) return wrapUp();
+    return 'idle';
+  }
+  const a = list[next];
+  const agent = await getAgent(ids[next]);
+  const login = cfg.loginIds.includes(agent?.loginId) ? await getLogin(agent.loginId, { secret: true }) : null;
+  if (!login) {
+    Object.assign(a, { over: true, problems: [`ភ្នាក់ងារ #${ids[next]} មិននៅក្រោម Login របស់ក្រុមនេះទៀតទេ។`] });
+  } else {
+    a.started = now();
+    await save(); // first, so a slow run never sends twice
+    const last = a.tries >= RETRY_MIN.length;
+    const want = { image: row.sendImage && !a.sent.includes('image'), excel: row.sendExcel && !a.sent.includes('excel') };
+    let got = null;
+    const problems = await sendAgent(login, agent, group.tgId, day, {
+      sendImage: want.image,
+      sendExcel: want.excel,
+      groupId: group.id,
+      // The last try goes with what there is, rather than not at all.
+      withToday: day === dayKey(today()) && (last || 'must'),
+      strict: !last,
+      budget: callBudget(8), // the rest of the run's requests sign in and send the files
+      onProgress: (p) => { got = Math.max(got ?? 0, p.done); },
+    });
+    a.started = 0;
+    const failed = { image: problems.some((p) => p.startsWith('🖼')), excel: problems.some((p) => p.startsWith('📊')) };
+    for (const kind of ['image', 'excel']) if (want[kind] && !failed[kind]) a.sent.push(kind);
+    // ☁️: the file came, only its Google Drive copy failed.
+    const cloud = [...a.problems, ...problems].filter((p) => p.startsWith('☁️'));
+    a.problems = [...new Set([...cloud, ...problems])];
+    if (!failed.image && !failed.excel) a.over = true;
+    else if (got > (a.got ?? 0)) a.at = 0; // getting there: on with it
+    else if (last || problems.some((p) => FINAL.test(p))) a.over = true;
+    else {
+      a.at = now() + RETRY_MIN[a.tries] * 60;
+      a.tries += 1;
+      console.warn(`auto-send ${group.id} ${agent.username}: try ${a.tries} failed, again in ${RETRY_MIN[a.tries - 1]} min — ${problems.join(' · ')}`);
+    }
+    a.got = got === null ? a.got : Math.max(got, a.got ?? 0);
+  }
+  await save();
+  return list.every((x) => x.over) ? wrapUp() : 'sent';
+}
+
+/**
+ * The cron: every group whose time has come today and isn't done yet (a missed
+ * minute catches up later the same day), and those begun late yesterday.
+ * `limit`: at most so many agents this time (the others on the next minutes),
+ * as a Worker run has few requests. A group waiting to try again doesn't hold
+ * up the others. Returns how many agents were tried.
  */
 export async function runAutoSends({ limit = Infinity } = {}) {
   const day = dayKey(today());
-  const due = await db.select().from(groupAutoSend)
-    .where(and(eq(groupAutoSend.enabled, true), ne(groupAutoSend.sentDay, day), lte(groupAutoSend.time, nowHHMM())))
-    .all();
-  let sent = 0;
-  for (const row of due.slice(0, limit)) {
-    await db.update(groupAutoSend).set({ sentDay: day }).where(eq(groupAutoSend.groupId, row.groupId)).run();
-    try {
-      const problems = await sendGroup(row, day);
-      if (problems.length) await tell(row.setBy, `⚠️ 📤 ផ្ញើស្វ័យប្រវត្តិ (${day}):\n${problems.join('\n')}`);
-      sent += 1;
-    } catch (e) {
-      console.error('auto-send', row.groupId, e?.stack ?? e);
-      await tell(row.setBy, `⚠️ 📤 ផ្ញើស្វ័យប្រវត្តិ (${day}): ${String(e.message ?? e).slice(0, 300)}`);
+  const hhmm = nowHHMM();
+  const due = (await db.select().from(groupAutoSend)
+    .where(and(eq(groupAutoSend.enabled, true), ne(groupAutoSend.sentDay, day), lte(groupAutoSend.time, hhmm)))
+    .all()).map((row) => ({ row, day }));
+  if (hhmm < '01:00') {
+    const before = dayKey(addDays(parseDayKey(day), -1));
+    const open = await db.select().from(groupAutoSend).where(and(eq(groupAutoSend.enabled, true), ne(groupAutoSend.sentDay, before))).all();
+    for (const row of open) {
+      if (row.sentDay !== day && Object.keys((await loadState(row.groupId, before)).agents).length) due.unshift({ row, day: before });
     }
   }
-  return sent;
+  let tried = 0;
+  for (const { row, day: d } of due) {
+    try {
+      for (let r = 'sent'; r === 'sent' && tried < limit;) {
+        r = await sendNext(row, d);
+        if (r !== 'idle') tried += 1;
+      }
+    } catch (e) {
+      console.error('auto-send', row.groupId, e?.stack ?? e);
+    }
+  }
+  return tried;
 }

@@ -16,7 +16,15 @@ const im = (p) => import(url(p));
 
 const NOW = Date.parse('2026-12-16T20:00:00+07:00');
 const started = performance.now();
-Date.now = () => NOW + Math.floor(performance.now() - started);
+let skipped = 0; // ms the test has let pass
+Date.now = () => NOW + skipped + Math.floor(performance.now() - started);
+// Pauses between requests and before asking again, 50 times shorter; the clock
+// moves on as if they had been waited out.
+const { setTimeout: realTimeout } = globalThis;
+globalThis.setTimeout = (fn, ms, ...args) => {
+  const due = Date.now() + ms;
+  return realTimeout(() => { skipped += Math.max(0, due - Date.now()); fn(...args); }, ms / 50);
+};
 const TODAY = '2026-12-16';
 const PAST = '2026-12-15';
 
@@ -242,6 +250,16 @@ assert.deepEqual(lastDay(await collectMonth(login, a1, '2026-12', { withToday: t
 // Today out of reach (no requests left): the month goes without it.
 await db.delete(schema.agentDailyTotals).where(eq(schema.agentDailyTotals.day, TODAY)).run();
 assert.deepEqual(lastDay(await collectMonth(login, a1, '2026-12', { withToday: true, budget: { left: 0 } })), [0, PAST]);
+// 'must': today is asked for again rather than left out, or sent as it was earlier.
+down.add('agent');
+assert.equal((await collectMonth(login, a1, '2026-12', { withToday: 'must' })).missing, 1);
+down.delete('agent');
+assert.deepEqual(lastDay(await collectMonth(login, a1, '2026-12', { withToday: 'must' })), [0, TODAY]);
+skipped += 400_000; // the saved copy of today is old now
+down.add('agent');
+assert.equal((await collectMonth(login, a1, '2026-12', { withToday: 'must' })).missing, 1);
+assert.deepEqual(lastDay(await collectMonth(login, a1, '2026-12', { withToday: true })), [0, TODAY]);
+down.delete('agent');
 // One at a time, each once: two logins' runs, then two groups' files.
 await db.update(schema.lotteryLogins).set({ enabled: true, times: '19:00', ranDay: '', ranSlot: '' }).run();
 const runs1 = [];
@@ -255,6 +273,87 @@ for (const id of [g.id, h.id]) await db.insert(schema.groupAutoSend).values({ gr
 sent.length = 0;
 for (const n of [1, 1, 0]) assert.equal(await runAutoSends({ limit: 1 }), n);
 assert.deepEqual(albums(), [-1, -2]);
+
+// Four agents in one group while the server is busy (503): one agent a minute,
+// each sent once, the refused ones again later, and nothing else held up.
+const { requestGate, openSession } = await im('tgcloud/lib/logins.js');
+await db.delete(schema.groupAutoSend).run();
+await db.delete(schema.settings).run();
+await dailySave({ groupId: -1, config: { enabled: true, people: [agent('100', 'agentA', 1), agent('200', 'agentB', 2)] } }, ctx);
+for (const code of ['300', '400']) await db.insert(schema.agents).values({ loginId: 1, userCode: code, username: `agent${code}`, members: '[{"userCode":"11","username":"memA1","nickname":""}]' }).run();
+const four = (await db.select().from(schema.agents).all()).filter((a) => !(a.loginId === 2 && a.userCode === '100')).map((a) => a.id);
+const picked = [1, ...four.filter((id) => id !== 1)].slice(0, 4);
+assert.equal(picked.length, 4);
+for (const id of picked) { // the finished days are in already, as on any evening
+  const a = await getAgent(id);
+  for (let r = { missing: 1 }; r.missing;) r = await collectDays(await getLogin(a.loginId, { secret: true }), a, Array.from({ length: 16 }, (_, i) => `2026-12-${String(i + 1).padStart(2, '0')}`));
+}
+const auto = (over = {}) => db.insert(schema.groupAutoSend).values({ groupId: g.id, enabled: true, time: '19:30', agentIds: JSON.stringify(picked), sendImage: true, sendExcel: false, setBy: 1, ...over }).run();
+const minute = (n = 1) => { skipped += n * 60_000; };
+const tick = () => runAutoSends({ limit: 1 });
+const sentDay = async (id) => (await db.select().from(schema.groupAutoSend).all()).find((r) => r.groupId === id).sentDay;
+await auto();
+sent.length = 0;
+assert.equal(await tick(), 1);
+assert.equal(albums().length, 1); // one agent a minute
+minute();
+down.add('agent'); // busy for the second agent and the third
+await tick(); minute(); await tick();
+assert.equal(albums().length, 1);
+assert.equal(await sentDay(g.id), ''); // not given up
+await auto({ groupId: h.id, agentIds: '[1]' });
+down.delete('agent');
+for (let i = 0; i < 12 && !((await sentDay(g.id)) && (await sentDay(h.id))); i++) { minute(); await tick(); }
+assert.deepEqual([await sentDay(g.id), await sentDay(h.id)], [TODAY, TODAY]);
+assert.deepEqual(albums().sort(), [-1, -1, -1, -1, -2]); // every agent once, and the other group's
+assert.equal(sent.filter((b) => b.chat_id === 1).length, 0); // nothing went wrong in the end
+assert.equal(await tick(), 0);
+
+// Busy all evening: the last try still goes, with the copy of today there is.
+await db.update(schema.groupAutoSend).set({ enabled: false }).run();
+await db.delete(schema.settings).run();
+await db.update(schema.groupAutoSend).set({ enabled: true, sentDay: '', agentIds: '[1]' }).where(eq(schema.groupAutoSend.groupId, g.id)).run();
+sent.length = 0;
+down.add('agent');
+let tries = 0;
+for (let i = 0; i < 60 && !(await sentDay(g.id)); i++) { minute(); tries += await tick(); }
+assert.deepEqual([await sentDay(g.id), albums().length], [TODAY, 1]);
+assert.ok(tries >= 5 && tries <= 6, `${tries} tries`);
+down.delete('agent');
+
+// Begun before midnight, finished after it, for the day it was meant for.
+await db.delete(schema.settings).run();
+await db.update(schema.groupAutoSend).set({ sentDay: '', agentIds: JSON.stringify(picked.slice(0, 2)) }).where(eq(schema.groupAutoSend.groupId, g.id)).run();
+skipped += Date.parse('2026-12-16T23:59:10+07:00') - Date.now();
+sent.length = 0;
+assert.equal(await tick(), 1);
+minute();
+for (let i = 0; i < 5 && !(await sentDay(g.id)); i++) { await tick(); minute(); }
+assert.deepEqual([await sentDay(g.id), albums().length], [TODAY, 2]);
+
+// A run cut off midway: not sent twice, but said.
+await db.update(schema.groupAutoSend).set({ sentDay: '', time: '00:01', agentIds: '[1]' }).where(eq(schema.groupAutoSend.groupId, g.id)).run();
+await db.delete(schema.settings).run();
+await db.insert(schema.settings).values({ key: `autosend:${g.id}`, value: JSON.stringify({ day: '2026-12-17', agents: { 1: { sent: [], tries: 0, at: 0, got: null, started: Math.floor(Date.now() / 1000), over: false, problems: [] } } }) }).run();
+sent.length = 0;
+assert.equal(await tick(), 0); // may still be running
+minute(4);
+await tick();
+assert.deepEqual([albums().length, sent.filter((b) => b.chat_id === 1).length, await sentDay(g.id)], [0, 1, '2026-12-17']);
+
+// The gate: two at a time, spaced; a busy server is asked again, but not for ever.
+let running = 0;
+let most = 0;
+const gate = requestGate();
+await Promise.all(Array.from({ length: 6 }, () => gate(async () => { most = Math.max(most, ++running); await new Promise((r) => realTimeout(r, 15)); running--; })));
+assert.equal(most, 2);
+down.add('agent');
+const before = calls.length;
+const session = openSession(login);
+const ask = () => session('https://lotto.test/api/report/daily-report/all?filterByLevel=agent&filterByDate=2026-12-16');
+assert.deepEqual((await Promise.all(Array.from({ length: 6 }, ask))).map((r) => r.status), Array(6).fill(503));
+assert.equal(calls.length - before, 12); // 6, and 6 repeats at most
+down.delete('agent');
 
 // A login deleted: only its people go; the last one switches the group off.
 await daily.dropLoginFromGroups(1);
